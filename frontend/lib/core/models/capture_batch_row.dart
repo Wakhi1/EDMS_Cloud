@@ -143,6 +143,8 @@ class CapturedFile {
     this.mimeType,
     this.sizeBytes,
     this.pageCount,
+    this.textChars,
+    this.retentionClass,
   });
 
   final int id;
@@ -164,6 +166,13 @@ class CapturedFile {
   final int? sizeBytes;
   final int? pageCount;
 
+  /// Characters of searchable text read from the file (text layer or OCR);
+  /// 0 = nothing could be read, null = no record was created.
+  final int? textChars;
+
+  /// The record's retention class, if any (chosen at upload or its folder's).
+  final String? retentionClass;
+
   factory CapturedFile.fromJson(Map<String, dynamic> json) {
     return CapturedFile(
       id: _asInt(json['id']),
@@ -182,6 +191,8 @@ class CapturedFile {
       mimeType: json['mimeType'] as String?,
       sizeBytes: json['sizeBytes'] == null ? null : _asInt(json['sizeBytes']),
       pageCount: json['pageCount'] == null ? null : _asInt(json['pageCount']),
+      textChars: json['documentId'] == null ? null : (json['textChars'] == null ? 0 : _asInt(json['textChars'])),
+      retentionClass: json['retentionClass'] as String?,
     );
   }
 }

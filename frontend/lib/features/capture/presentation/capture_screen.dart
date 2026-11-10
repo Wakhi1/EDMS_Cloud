@@ -873,16 +873,36 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
                                         Text(f.recordNo ?? '—', style: TextStyle(fontSize: 12, color: tokens.accD, fontWeight: FontWeight.w600)),
-                                        Text(f.folderPath ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 10.5, color: tokens.ink3)),
+                                        Text(
+                                          [if (f.folderPath != null) f.folderPath!, if (f.retentionClass != null) 'Retention: ${f.retentionClass}'].join(' · '),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(fontSize: 10.5, color: tokens.ink3),
+                                        ),
                                       ],
                                     ),
                             ),
                             Expanded(flex: 2, child: Align(alignment: Alignment.centerLeft, child: statusChip(f))),
                             Expanded(
                               flex: 2,
-                              child: Text(
-                                [if (f.sizeBytes != null) formatBytes(f.sizeBytes!), if (f.pageCount != null) '${f.pageCount} p'].join(' · '),
-                                style: TextStyle(fontSize: 11.5, color: tokens.ink2),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    [if (f.sizeBytes != null) formatBytes(f.sizeBytes!), if (f.pageCount != null) '${f.pageCount} p'].join(' · '),
+                                    style: TextStyle(fontSize: 11.5, color: tokens.ink2),
+                                  ),
+                                  if (f.textChars != null)
+                                    Tooltip(
+                                      message: f.textChars! > 0
+                                          ? 'Searchable: text was read from this file (OCR for scans and images).'
+                                          : 'No text could be read from this file — it will not appear in text searches.',
+                                      child: Text(
+                                        f.textChars! > 0 ? 'Text recognised' : 'No text found',
+                                        style: TextStyle(fontSize: 10.5, color: f.textChars! > 0 ? tokens.ok : tokens.warn),
+                                      ),
+                                    ),
+                                ],
                               ),
                             ),
                             Expanded(flex: 3, child: Text(_date(f.capturedAt), style: TextStyle(fontSize: 11.5, color: tokens.ink2))),

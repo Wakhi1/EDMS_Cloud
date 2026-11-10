@@ -38,31 +38,29 @@ async function createBatch({ source, createdBy }) {
  * human reviews automated/bulk intake the way Smart Upload's review table
  * lets a human review a single-session upload). [defaultFolderId] comes
  * from the connector's config_json (or a request field for manual
- * uploads); [ocrOverride] lets a caller that already ran OCR (batch
- * processing shouldn't run it twice) skip re-extraction — currently unused
- * since registerDocument always re-extracts, kept simple for now.
+ * uploads). The file is read (text layer or OCR) once, here, and that text
+ * both classifies it and becomes the record's searchable text.
  * Never throws — always resolves, recording success/failure as a
  * capture_batch_items row either way.
  */
 async function processFile(batchId, { buffer, fileName, mimeType, defaultFolderId, createdBy, companyId, ip, overrideDocumentTypeId }) {
   let claimedIndex;
   try {
-    // Peek at extracted text via a throwaway OCR pass is wasteful (registerDocument
-    // already runs it) — classify from the file name as a cheap first guess instead;
-    // registerDocument's own OCR result isn't available until after registration, so
-    // batch items are classified best-effort up front, same spirit as Smart Upload's
-    // suggestion (not a human-verified guarantee). A caller-supplied
-    // [overrideDocumentTypeId] (e.g. the operator picking a type for the whole
-    // batch in NewBatchDialog) skips this guess entirely.
+    // Read the file's text once — the text layer of PDFs/Office files, and
+    // OCR (Settings → OCR & scanning engine) for scans, photos and image-only
+    // PDFs, exactly as Smart Upload does — and use it both to classify the
+    // file (document type, member number) and as the record's searchable
+    // text, handed to registerDocument so it isn't extracted twice. Never
+    // throws: an unreadable file still registers, classified by its name.
+    const ocrResult = await extractText(buffer, mimeType, fileName).catch(() => ({ text: null, confidence: null }));
+    const { text } = ocrResult;
+
+    // A caller-supplied [overrideDocumentTypeId] (e.g. the operator picking a
+    // type for the whole batch in NewBatchDialog) skips the guess.
     let documentTypeId;
-    let text = null;
     if (overrideDocumentTypeId) {
       documentTypeId = overrideDocumentTypeId;
     } else {
-      // Text-layer extraction (PDF/DOCX/XLSX/plain text) is cheap; OCR is
-      // not, so scans (images, image-only PDFs) are classified from their
-      // file name alone — registerDocument OCRs them once, below.
-      text = (await extractText(buffer, mimeType, fileName, { ocr: false }).catch(() => ({ text: null }))).text;
       const suggested = await suggestDocumentType({ text, fileName, companyId });
       documentTypeId = suggested ? suggested.id : await resolveDocumentTypeId(null, companyId);
     }
@@ -87,7 +85,7 @@ async function processFile(batchId, { buffer, fileName, mimeType, defaultFolderI
       buffer, originalName: fileName, mimeType,
       recordNo: claimedIndex.indexValue, title: fileName, documentTypeId, folderId: defaultFolderId,
       memberNumber: suggestMemberNumber(fileName) || suggestMemberNumber(text), classification: 'internal',
-      userId: createdBy, ip,
+      userId: createdBy, ip, ocrResult,
     });
     await linkIndexToDocument(claimedIndex.id, result.id);
 

@@ -445,6 +445,15 @@ router.post('/:id/declare-final', requireModuleAccess('repository', true), async
     return fail(res, 'You do not have access to this record', 403);
   }
 
+  // A class whose clock starts on capture (document.service.js
+  // retentionAtCapture) already started it at upload — declaring the record
+  // final then only changes its status, never resets the clock.
+  if (doc.retention_start_at) {
+    await pool.query("UPDATE documents SET status = 'declared_final' WHERE id = ?", [req.params.id]);
+    await logAudit({ userId: req.user.id, action: 'Declare record', recordType: 'document', recordId: req.params.id, ip: req.ip });
+    return ok(res, null, 'Record declared final — its retention period started when it was captured');
+  }
+
   const dueAt = doc.retention_years
     ? `DATE_ADD(NOW(), INTERVAL ${Number(doc.retention_years)} YEAR)`
     : 'NULL';

@@ -197,19 +197,25 @@ router.get('/items', requireModuleAccess('capture'), asyncHandler(async (req, re
     `SELECT i.id, i.source_file_name AS fileName, i.status, i.error_message AS errorMessage, i.created_at AS capturedAt,
             b.id AS batchId, b.batch_no AS batchNo, b.source,
             d.id AS documentId, d.record_no AS recordNo, d.title, d.status AS documentStatus,
-            f.path AS folderPath, v.mime_type AS mimeType, v.size_bytes AS sizeBytes, v.page_count AS pageCount
+            f.path AS folderPath, v.mime_type AS mimeType, v.size_bytes AS sizeBytes, v.page_count AS pageCount,
+            CHAR_LENGTH(v.ocr_text) AS textChars, rc.name AS retentionClass, d.retention_due_at AS retentionDueAt
      FROM capture_batch_items i
      JOIN capture_batches b ON b.id = i.batch_id
      LEFT JOIN documents d ON d.id = i.document_id
      LEFT JOIN folders f ON f.id = d.folder_id
      LEFT JOIN document_versions v ON v.id = d.current_version_id
+     LEFT JOIN retention_classes rc ON rc.id = d.retention_class_id
      WHERE ${clauses.join(' AND ')}
      ORDER BY i.id DESC LIMIT ?`,
     [...params, limit]
   );
   const withDocs = rows.filter((r) => r.documentId);
   const visible = new Set((await aclService.filterAccessible(req.user.id, req.user.role, 'document', withDocs, 'documentId')).map((r) => r.id));
-  return ok(res, rows.filter((r) => !r.documentId || visible.has(r.id)).map((r) => ({ ...r, sizeBytes: r.sizeBytes === null ? null : Number(r.sizeBytes) })));
+  return ok(res, rows.filter((r) => !r.documentId || visible.has(r.id)).map((r) => ({
+    ...r,
+    sizeBytes: r.sizeBytes === null ? null : Number(r.sizeBytes),
+    textChars: r.textChars === null ? null : Number(r.textChars),
+  })));
 }));
 
 /** The intake connectors (watched folder, FTP, email) are shared, deployment-wide systems. */

@@ -53,6 +53,32 @@ async function findDuplicateByContentHash(contentHash, companyId, queryable = po
 }
 
 /**
+ * Retention classes whose clock starts when the record is captured — their
+ * trigger reads like "on capture", "date of creation", "when received",
+ * "upload"... Every other trigger (the default "record declared final", or
+ * an event like "member exit") starts later: POST /documents/:id/declare-final.
+ */
+const CAPTURE_TRIGGER = /\b(captur|creat|upload|receiv|regist|scan|intake|filed|filing)/i;
+
+/**
+ * The retention dates a new record starts with: for a class that starts on
+ * capture, the clock starts now and the record falls due after the class's
+ * retention years; otherwise both stay empty until the record is declared final.
+ */
+async function retentionAtCapture(retentionClassId, companyId) {
+  if (!retentionClassId) return { startAt: null, dueAt: null };
+  const [[rc]] = await pool.query(
+    'SELECT retention_years, trigger_event FROM retention_classes WHERE id = ? AND company_id = ?',
+    [retentionClassId, companyId]
+  );
+  if (!rc || !CAPTURE_TRIGGER.test(rc.trigger_event || '')) return { startAt: null, dueAt: null };
+  const startAt = new Date();
+  const dueAt = new Date(startAt);
+  dueAt.setFullYear(dueAt.getFullYear() + Number(rc.retention_years || 0));
+  return { startAt, dueAt };
+}
+
+/**
  * @param {object} params
  * @param {Buffer} params.buffer - plaintext file bytes
  * @param {string} params.originalName
@@ -72,6 +98,8 @@ async function findDuplicateByContentHash(contentHash, companyId, queryable = po
  * @param {number} params.userId - owner/creator/audit actor
  * @param {string} [params.ip]
  * @param {boolean} [params.allowDuplicate] - bypass the content-hash duplicate gate (an interactive caller may choose to proceed after being warned)
+ * @param {{text: string|null, confidence: number|null}} [params.ocrResult] - text the caller already extracted
+ *   (with OCR) from this exact buffer, so it isn't extracted twice (capture/batch.service.js classifies from it)
  * @returns {Promise<{id: number, recordNo: string, versionId: number}>}
  */
 async function registerDocument({
@@ -79,7 +107,7 @@ async function registerDocument({
   recordNo, title, documentTypeId, folderId, departmentId,
   memberNumber, memberName, classification, retentionClassId,
   storageProviderId, storagePrefix, customFields = [],
-  userId, ip, allowDuplicate = false,
+  userId, ip, allowDuplicate = false, ocrResult: precomputedOcr,
 }) {
   // Derived from the acting user rather than threaded through every caller
   // (documents.routes.js, capture/batch.service.js, import.service.js) —
@@ -104,13 +132,19 @@ async function registerDocument({
   // undefined) — so filing into a folder someone deliberately pointed at,
   // say, an "archive" bucket keeps landing there without every upload
   // caller (manual, capture batch, agent) needing to know about it.
-  if (!storageProviderId && folderId) {
-    const [[folder]] = await pool.query('SELECT storage_provider_id, storage_prefix FROM folders WHERE id = ?', [folderId]);
-    if (folder && folder.storage_provider_id) {
-      storageProviderId = folder.storage_provider_id;
-      if (!storagePrefix) storagePrefix = folder.storage_prefix;
-    }
+  const [[folder]] = folderId
+    ? await pool.query('SELECT storage_provider_id, storage_prefix, retention_class_id FROM folders WHERE id = ?', [folderId])
+    : [[null]];
+  if (!storageProviderId && folder && folder.storage_provider_id) {
+    storageProviderId = folder.storage_provider_id;
+    if (!storagePrefix) storagePrefix = folder.storage_prefix;
   }
+
+  // Retention: the class chosen at upload wins; otherwise the record takes
+  // its folder's retention class, so automated intake (watched folder, FTP,
+  // email) and uploads that don't pick one are still covered.
+  if (!retentionClassId && folder && folder.retention_class_id) retentionClassId = folder.retention_class_id;
+  const retention = await retentionAtCapture(retentionClassId, companyId);
   if (storageProviderId && !storageService.providers[storageProviderId]) {
     throw new Error(`"${storageProviderId}" is not a known storage provider`);
   }
@@ -127,7 +161,7 @@ async function registerDocument({
   // pure CPU work on the plaintext buffer, no need to hold a pooled
   // connection while it runs. Never blocks registration: resolves to
   // { text: null, confidence: null } on any extraction failure.
-  const ocrResult = await ocrService.extractText(buffer, mimeType, originalName);
+  const ocrResult = precomputedOcr || await ocrService.extractText(buffer, mimeType, originalName);
   const pages = await countPages(buffer, mimeType, originalName);
 
   const conn = await pool.getConnection();
@@ -157,10 +191,10 @@ async function registerDocument({
     const [doc] = await conn.query(
       `INSERT INTO documents
          (company_id, record_no, title, document_type_id, folder_id, department_id, member_number, member_name,
-          classification, retention_class_id, owner_id, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          classification, retention_class_id, retention_start_at, retention_due_at, owner_id, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [companyId, recordNo, title, documentTypeId, folderId, departmentId || null, memberNumber || null, memberName || null,
-       classification || 'internal', retentionClassId || null, userId, userId]
+       classification || 'internal', retentionClassId || null, retention.startAt, retention.dueAt, userId, userId]
     );
 
     const [version] = await conn.query(
@@ -369,6 +403,7 @@ async function embedSignatureIntoDocument(conn, { documentId, companyId, userId,
 }
 
 module.exports = {
+  retentionAtCapture, CAPTURE_TRIGGER,
   registerDocument, DuplicateRecordNoError, DuplicateContentError, findDuplicateByContentHash,
   relocateDocumentStorage, embedSignatureIntoDocument,
 };

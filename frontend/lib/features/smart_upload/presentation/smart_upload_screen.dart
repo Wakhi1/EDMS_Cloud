@@ -7,11 +7,13 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/models/document_type_row.dart';
 import '../../../core/models/folder_row.dart';
+import '../../../core/models/retention_class_row.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
 import '../../../core/utils/mime_type.dart';
 import '../../integrations/providers/integrations_providers.dart';
 import '../../repository/providers/repository_providers.dart';
+import '../../retention/providers/retention_providers.dart';
 import '../../scanning/scan_dialog.dart';
 import '../providers/upload_batch_storage_provider.dart';
 import '../providers/upload_queue_provider.dart';
@@ -239,7 +241,21 @@ class _EmptyDropZone extends StatelessWidget {
   }
 }
 
-/// Batch-wide folder / type / classification. New files take these;
+/// Retention choices for a dropdown: the folder's own class first, then every class.
+List<(int?, String)> _retentionItems(List<RetentionClassRow> classes, {required String folderDefault}) => [
+      (null, folderDefault),
+      for (final c in classes) (c.id, '${c.name} · ${c.retentionYears} yr${c.retentionYears == 1 ? '' : 's'}'),
+    ];
+
+/// "Folder's default" spelled out for one file: which class its folder gives it.
+String _folderRetentionLabel(List<FolderRow> folders, int? folderId) {
+  final folder = folders.where((f) => f.id == folderId).firstOrNull;
+  if (folder == null) return "Folder's default";
+  final name = folder.retentionClassName;
+  return name == null || name.isEmpty ? 'None (folder has no retention)' : 'Folder: $name';
+}
+
+/// Batch-wide folder / type / classification / retention. New files take these;
 /// "Apply to all" pushes them onto files already in the list.
 class _DefaultsBar extends ConsumerWidget {
   const _DefaultsBar({required this.types, required this.folders, required this.hasRows});
@@ -252,6 +268,7 @@ class _DefaultsBar extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
     final d = ref.watch(uploadDefaultsProvider);
+    final retentionClasses = ref.watch(retentionClassesProvider).valueOrNull ?? const <RetentionClassRow>[];
     void set(UploadDefaults next) {
       ref.read(uploadDefaultsProvider.notifier).state = next;
       // Fill any empty fields right away; overwriting is the explicit button.
@@ -280,7 +297,7 @@ class _DefaultsBar extends ConsumerWidget {
               value: d.folderId,
               hint: 'Choose a folder',
               items: [for (final f in folders) (f.id, f.path)],
-              onChanged: (v) => set(UploadDefaults(folderId: v, documentTypeId: d.documentTypeId, classification: d.classification)),
+              onChanged: (v) => set(d.copyWith(folderId: () => v)),
             ),
           ),
           SizedBox(
@@ -289,7 +306,7 @@ class _DefaultsBar extends ConsumerWidget {
               label: 'Type',
               value: d.documentTypeId,
               items: [(null, 'Detect for each file'), for (final t in types) (t.id, t.name)],
-              onChanged: (v) => set(UploadDefaults(folderId: d.folderId, documentTypeId: v, classification: d.classification)),
+              onChanged: (v) => set(d.copyWith(documentTypeId: () => v)),
             ),
           ),
           SizedBox(
@@ -298,7 +315,19 @@ class _DefaultsBar extends ConsumerWidget {
               label: 'Access',
               value: d.classification,
               items: const [('public', 'Public'), ('internal', 'Internal'), ('restricted', 'Restricted'), ('confidential', 'Confidential')],
-              onChanged: (v) => set(UploadDefaults(folderId: d.folderId, documentTypeId: d.documentTypeId, classification: v ?? 'internal')),
+              onChanged: (v) => set(d.copyWith(classification: v ?? 'internal')),
+            ),
+          ),
+          SizedBox(
+            width: 260,
+            child: Tooltip(
+              message: "How long these records are kept. \"Folder's default\" uses the retention class set on each file's folder.",
+              child: _CompactSelect<int?>(
+                label: 'Retention',
+                value: d.retentionClassId,
+                items: _retentionItems(retentionClasses, folderDefault: "Folder's default"),
+                onChanged: (v) => set(d.copyWith(retentionClassId: () => v)),
+              ),
             ),
           ),
           if (hasRows)
@@ -593,6 +622,18 @@ class _UploadRowTileState extends ConsumerState<_UploadRowTile> {
                           value: row.classification,
                           items: const [('public', 'Public'), ('internal', 'Internal'), ('restricted', 'Restricted'), ('confidential', 'Confidential')],
                           onChanged: locked ? null : (v) => notifier.updateField(row.localId, classification: v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 300,
+                        child: _CompactSelect<int?>(
+                          label: 'Retention',
+                          value: row.retentionClassId,
+                          items: _retentionItems(
+                            ref.watch(retentionClassesProvider).valueOrNull ?? const <RetentionClassRow>[],
+                            folderDefault: _folderRetentionLabel(widget.folders, row.folderId),
+                          ),
+                          onChanged: locked ? null : (v) => notifier.updateField(row.localId, retentionClassId: () => v),
                         ),
                       ),
                       if (row.confidence != null)
