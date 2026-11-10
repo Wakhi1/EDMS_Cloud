@@ -22,8 +22,9 @@
  *   API_KEY        generated in the deployed app: Integrations ->
  *                  "Local watched-folder agent" -> Generate key
  *   WATCH_FOLDER   absolute path to the folder to watch, e.g. C:\Scans
- *   FOLDER_ID      (optional) numeric id of the EDMS folder new records
- *                  should land in — ask your Records Administrator
+ *   FOLDER_ID      (optional) overrides the destination folder. Normally
+ *                  leave blank: the destination is chosen in the app, on
+ *                  this agent's key (Integrations -> Local agent keys)
  */
 const fs = require('fs/promises');
 const path = require('path');
@@ -74,6 +75,14 @@ async function main() {
       body: form,
     });
     const body = await response.json().catch(() => null);
+    if (response.status === 401 || response.status === 422) {
+      // A setup problem (bad/revoked key, no destination folder chosen), not
+      // a problem with these files — leave them where they are so the next
+      // run picks them up once it's fixed.
+      console.error(`[${new Date().toISOString()}] Not uploaded, files left in place: ${(body && body.message) || `HTTP ${response.status}`}`);
+      process.exitCode = 1;
+      return;
+    }
     if (!response.ok) {
       throw new Error((body && body.message) || `HTTP ${response.status}`);
     }

@@ -11,12 +11,15 @@ const { pool } = require('../config/db');
 const { ok, fail } = require('../utils/apiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middleware/auth.middleware');
-const { allowRoles } = require('../middleware/rbac.middleware');
+const { allowRoles, requireHomeCompanyAdmin } = require('../middleware/rbac.middleware');
 const { runBackup, restoreBackup } = require('../services/backup.service');
 
 const router = express.Router();
 router.use(authenticate);
 router.use(allowRoles('System Administrator'));
+// A backup/restore covers the whole database — every company — so only the
+// home company's administrators may run or restore one.
+router.use(requireHomeCompanyAdmin);
 
 /** GET /api/backup — backup history. */
 router.get('/', asyncHandler(async (req, res) => {

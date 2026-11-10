@@ -14,6 +14,7 @@ const storageService = require('./storage/storage.service');
 const ocrService = require('./ocr.service');
 const { countPages } = require('./pageCount.service');
 const { stampSignatureOntoPdf } = require('./pdfStamp.service');
+const { firstForeignReference, unknownReferenceMessage } = require('../utils/companyScope');
 
 class DuplicateRecordNoError extends Error {
   constructor(recordNo) {
@@ -35,13 +36,18 @@ class DuplicateContentError extends Error {
  * same plaintext content hash. Shared by registerDocument's own duplicate
  * gate and documents.routes.js's read-only /ocr-preview duplicate warning.
  */
-async function findDuplicateByContentHash(contentHash, queryable = pool) {
+/**
+ * The live record in [companyId] whose current file has this checksum, if
+ * any. Company-scoped: the same file held by another organisation is not a
+ * duplicate here, and its record number/title must never be revealed.
+ */
+async function findDuplicateByContentHash(contentHash, companyId, queryable = pool) {
   const [rows] = await queryable.query(
     `SELECT d.id, d.record_no AS recordNo, d.title FROM document_storage_objects dso
      JOIN document_versions dv ON dv.storage_object_id = dso.id AND dv.is_current = 1
      JOIN documents d ON d.id = dv.document_id AND d.status != 'disposed'
-     WHERE dso.checksum_sha256 = ? LIMIT 1`,
-    [contentHash]
+     WHERE dso.checksum_sha256 = ? AND d.company_id = ? LIMIT 1`,
+    [contentHash, companyId]
   );
   return rows[0] || null;
 }
@@ -75,6 +81,22 @@ async function registerDocument({
   storageProviderId, storagePrefix, customFields = [],
   userId, ip, allowDuplicate = false,
 }) {
+  // Derived from the acting user rather than threaded through every caller
+  // (documents.routes.js, capture/batch.service.js, import.service.js) —
+  // userId is always present and already the source of truth for
+  // owner_id/created_by below.
+  const [[actingUser]] = await pool.query('SELECT company_id FROM users WHERE id = ?', [userId]);
+  if (!actingUser) throw new Error(`registerDocument: userId ${userId} does not resolve to a user`);
+  const companyId = actingUser.company_id;
+
+  // Every path that creates a record ends here, so this is where a record is
+  // kept from being filed against another company's folder, type,
+  // department or retention class.
+  const foreign = await firstForeignReference(companyId, {
+    folders: folderId, document_types: documentTypeId, departments: departmentId, retention_classes: retentionClassId,
+  });
+  if (foreign) throw new Error(`${unknownReferenceMessage(foreign)} for this organisation`);
+
   // A caller-supplied override always wins; otherwise fall back to the
   // target folder's own default storage location (folders.routes.js's
   // storageProviderId/storagePrefix), and only then to storageService's
@@ -97,7 +119,7 @@ async function registerDocument({
   // cheap short-circuit so a rejected duplicate never does the expensive work.
   const contentHash = sha256(buffer);
   if (!allowDuplicate) {
-    const existing = await findDuplicateByContentHash(contentHash);
+    const existing = await findDuplicateByContentHash(contentHash, companyId);
     if (existing) throw new DuplicateContentError(existing);
   }
 
@@ -107,14 +129,6 @@ async function registerDocument({
   // { text: null, confidence: null } on any extraction failure.
   const ocrResult = await ocrService.extractText(buffer, mimeType, originalName);
   const pages = await countPages(buffer, mimeType, originalName);
-
-  // Derived from the acting user rather than threaded through every caller
-  // (documents.routes.js, capture/batch.service.js, import.service.js) —
-  // userId is always present and already the source of truth for
-  // owner_id/created_by below.
-  const [[actingUser]] = await pool.query('SELECT company_id FROM users WHERE id = ?', [userId]);
-  if (!actingUser) throw new Error(`registerDocument: userId ${userId} does not resolve to a user`);
-  const companyId = actingUser.company_id;
 
   const conn = await pool.getConnection();
   try {

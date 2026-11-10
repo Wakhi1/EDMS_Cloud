@@ -14,11 +14,15 @@
  * @param {string|number} [filters.documentTypeId]
  * @param {string|number} [filters.folderId]
  * @param {string} [filters.classification]
+ * @param {{sql: string, params: any[]}} [scope] - the caller's company +
+ *   record-access scope (insights.service.js#docScope). Always passed by
+ *   reports.routes.js, so no report can count another company's records or
+ *   records this user's ACLs hide.
  * @returns {{where: string, params: any[]}}
  */
-function buildDocumentFilters({ from, to, departmentId, documentTypeId, folderId, classification }) {
-  const clauses = [];
-  const params = [];
+function buildDocumentFilters({ from, to, departmentId, documentTypeId, folderId, classification }, scope) {
+  const clauses = scope ? [scope.sql] : [];
+  const params = scope ? [...scope.params] : [];
   if (from) { clauses.push('d.created_at >= ?'); params.push(from); }
   if (to) { clauses.push('d.created_at <= ?'); params.push(to); }
   if (departmentId) { clauses.push('d.department_id = ?'); params.push(departmentId); }
@@ -52,4 +56,15 @@ const REPORT_SECTIONS = [
 ];
 const REPORT_SECTION_KEYS = REPORT_SECTIONS.map((s) => s.key);
 
-module.exports = { buildDocumentFilters, REPORT_SECTIONS, REPORT_SECTION_KEYS };
+/**
+ * Sections that need more than the 'reports' module: who-did-what audit
+ * data is only for roles that can open the Audit Trail itself.
+ */
+const SECTION_MODULES = { 'audit-actions': 'audit', 'top-users': 'audit' };
+
+/** The section keys this caller may see; [modules] null means every module (System Administrator). */
+function allowedSectionKeys(modules) {
+  return REPORT_SECTION_KEYS.filter((key) => !SECTION_MODULES[key] || modules === null || modules.has(SECTION_MODULES[key]));
+}
+
+module.exports = { buildDocumentFilters, REPORT_SECTIONS, REPORT_SECTION_KEYS, SECTION_MODULES, allowedSectionKeys };

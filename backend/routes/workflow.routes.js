@@ -13,9 +13,28 @@ const { authenticate } = require('../middleware/auth.middleware');
 const { requireModuleAccess } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
 const { startWorkflowInstance } = require('../services/workflow.service');
+const { ownsAll, firstForeignReference, unknownReferenceMessage } = require('../utils/companyScope');
 
 const router = express.Router();
 router.use(authenticate);
+
+/**
+ * The first id in a workflow body that isn't this company's (trigger type/
+ * folder, scheduled document, each step's roles/assignee/sub-workflow), as
+ * an error message — or null when every reference is the caller's own.
+ */
+async function foreignWorkflowReference(companyId, body) {
+  const steps = Array.isArray(body.steps) ? body.steps : [];
+  const foreign = await firstForeignReference(companyId, {
+    document_types: body.triggerDocTypeId,
+    folders: body.triggerFolderId,
+    documents: body.scheduleTargetDocumentId,
+    roles: steps.flatMap((s) => [s.roleId, s.escalationRoleId]),
+    users: steps.map((s) => s.assigneeUserId),
+    workflows: steps.map((s) => s.subWorkflowId),
+  });
+  return foreign ? unknownReferenceMessage(foreign) : null;
+}
 
 /** GET /api/workflow */
 router.get('/', requireModuleAccess('workflow'), asyncHandler(async (req, res) => {
@@ -23,7 +42,9 @@ router.get('/', requireModuleAccess('workflow'), asyncHandler(async (req, res) =
     `SELECT w.*, sd.record_no AS schedule_target_document_record_no, sd.title AS schedule_target_document_title
      FROM workflows w
      LEFT JOIN documents sd ON sd.id = w.schedule_target_document_id
-     ORDER BY w.created_at DESC`
+     WHERE w.company_id = ?
+     ORDER BY w.created_at DESC`,
+    [req.user.companyId]
   );
   const [steps] = await pool.query(
     `SELECT ws.*, r.name AS role_name, er.name AS escalation_role_name, sw.name AS sub_workflow_name,
@@ -33,7 +54,9 @@ router.get('/', requireModuleAccess('workflow'), asyncHandler(async (req, res) =
      LEFT JOIN roles er ON er.id = ws.escalation_role_id
      LEFT JOIN workflows sw ON sw.id = ws.sub_workflow_id
      LEFT JOIN users au ON au.id = ws.assignee_user_id
-     ORDER BY ws.workflow_id, ws.step_order`
+     WHERE ws.company_id = ?
+     ORDER BY ws.workflow_id, ws.step_order`,
+    [req.user.companyId]
   );
   const grouped = workflows.map((w) => ({ ...w, steps: steps.filter((s) => s.workflow_id === w.id) }));
   return ok(res, grouped);
@@ -69,6 +92,8 @@ router.post(
     if (scheduleEnabled && (!scheduleTargetDocumentId || !scheduleStartAt || !scheduleRecurrence)) {
       return fail(res, 'A scheduled workflow needs a target document, a start date/time, and a recurrence', 422);
     }
+    const foreign = await foreignWorkflowReference(req.user.companyId, req.body);
+    if (foreign) return fail(res, foreign, 422);
 
     const conn = await pool.getConnection();
     try {
@@ -135,10 +160,12 @@ router.put(
 
     const [[workflow]] = await pool.query(
       `SELECT id, schedule_enabled, schedule_target_document_id, schedule_start_at, schedule_recurrence, schedule_end_at
-       FROM workflows WHERE id = ?`,
-      [req.params.id]
+       FROM workflows WHERE id = ? AND company_id = ?`,
+      [req.params.id, req.user.companyId]
     );
     if (!workflow) return fail(res, 'Workflow not found', 404);
+    const foreign = await foreignWorkflowReference(req.user.companyId, req.body);
+    if (foreign) return fail(res, foreign, 422);
 
     const {
       name, isActive, steps,
@@ -241,7 +268,7 @@ router.put(
 
 /** DELETE /api/workflow/:id — refuses if any instance is still in flight. */
 router.delete('/:id', requireModuleAccess('workflow', true), asyncHandler(async (req, res) => {
-  const [[workflow]] = await pool.query('SELECT id, name FROM workflows WHERE id = ?', [req.params.id]);
+  const [[workflow]] = await pool.query('SELECT id, name FROM workflows WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
   if (!workflow) return fail(res, 'Workflow not found', 404);
 
   const [[{ activeCount }]] = await pool.query(
@@ -258,6 +285,9 @@ router.delete('/:id', requireModuleAccess('workflow', true), asyncHandler(async 
 /** POST /api/workflow/:workflowId/start/:documentId — begins an instance at step 1. */
 router.post('/:workflowId/start/:documentId', requireModuleAccess('workflow', true), asyncHandler(async (req, res) => {
   const { workflowId, documentId } = req.params;
+  if (!await ownsAll(req.user.companyId, 'workflows', workflowId) || !await ownsAll(req.user.companyId, 'documents', documentId)) {
+    return fail(res, 'Workflow or record not found', 404);
+  }
   try {
     const instanceId = await startWorkflowInstance({ workflowId, documentId, userId: req.user.id, ip: req.ip });
     return ok(res, { instanceId }, 'Workflow started', 201);

@@ -22,7 +22,7 @@ async function authenticateApiKey(req, res, next) {
     if (!rawKey) return fail(res, 'API key missing', 401);
 
     const [[key]] = await pool.query(
-      `SELECT ak.id, ak.company_id, ak.scope, ak.revoked_at, u.id AS user_id, u.full_name, u.email, u.is_active, u.is_locked
+      `SELECT ak.id, ak.company_id, ak.scope, ak.default_folder_id, ak.revoked_at, u.id AS user_id, u.full_name, u.email, u.is_active, u.is_locked
        FROM api_keys ak JOIN users u ON u.id = ak.created_by
        WHERE ak.key_hash = ? LIMIT 1`,
       [hashKey(rawKey)]
@@ -38,7 +38,7 @@ async function authenticateApiKey(req, res, next) {
       email: key.email,
       role: 'api_key',
     };
-    req.apiKey = { id: key.id, scope: key.scope };
+    req.apiKey = { id: key.id, scope: key.scope, defaultFolderId: key.default_folder_id };
 
     pool.query('UPDATE api_keys SET last_used_at = NOW() WHERE id = ?', [key.id]).catch(() => {});
     return next();

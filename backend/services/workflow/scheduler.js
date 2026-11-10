@@ -18,12 +18,17 @@ const DEFAULT_ESCALATION_ROLE = 'Records Manager';
 
 let timer = null;
 
-/** Emails every active user holding `roleName` — mirrors notifications.service.js's notifyRole, but for the email channel, since that module only writes in-app rows. */
-async function emailRole(roleName, sendFn) {
+/**
+ * Emails every active user holding `roleName` in [companyId] — mirrors
+ * notifications.service.js's notifyRole, but for the email channel, since
+ * that module only writes in-app rows. Role names repeat across companies,
+ * so the company is required.
+ */
+async function emailRole(roleName, companyId, sendFn) {
   try {
     const [users] = await pool.query(
-      `SELECT u.email FROM users u JOIN roles r ON r.id = u.role_id WHERE r.name = ? AND u.is_active = 1`,
-      [roleName]
+      `SELECT u.email FROM users u JOIN roles r ON r.id = u.role_id WHERE r.name = ? AND u.company_id = ? AND u.is_active = 1`,
+      [roleName, companyId]
     );
     await Promise.all(users.map((u) => sendFn(u.email).catch(() => {})));
   } catch (err) {
@@ -35,7 +40,7 @@ async function checkAndEscalate() {
   try {
     const [rows] = await pool.query(
       `SELECT wa.id AS approval_id, wa.approver_id, au.email AS approver_email, ws.step_name, r.name AS escalation_role_name,
-              d.id AS document_id, d.record_no, d.title
+              d.id AS document_id, d.record_no, d.title, d.company_id
        FROM workflow_approvals wa
        JOIN workflow_steps ws ON ws.id = wa.step_id
        JOIN document_workflow_instances dwi ON dwi.id = wa.instance_id
@@ -53,6 +58,7 @@ async function checkAndEscalate() {
       const escalationRole = row.escalation_role_name || DEFAULT_ESCALATION_ROLE;
       // eslint-disable-next-line no-await-in-loop
       await notifyRole(escalationRole, {
+        companyId: row.company_id,
         type: 'approval_escalated',
         title: `Escalated: ${row.record_no}`,
         body: `"${row.title}" (step "${row.step_name}") has been pending past its SLA and needs attention.`,
@@ -60,7 +66,7 @@ async function checkAndEscalate() {
         relatedRecordId: row.document_id,
       });
       // eslint-disable-next-line no-await-in-loop
-      await emailRole(escalationRole, (email) => sendEscalationAlertEmail(email, row.record_no, row.title, row.step_name));
+      await emailRole(escalationRole, row.company_id, (email) => sendEscalationAlertEmail(email, row.record_no, row.title, row.step_name));
       // eslint-disable-next-line no-await-in-loop
       await createNotification({
         userId: row.approver_id,

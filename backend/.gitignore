@@ -2,7 +2,9 @@ node_modules/
 .env
 logs/*.log
 logs/.*-audit.json
-storage/
+# Local document store (LOCAL_STORAGE_PATH=./storage) — anchored with a
+# leading slash so it doesn't also ignore the source in services/storage/.
+/storage/
 gcp-service-account.json
 gcp-client-secret.json
 backup-tmp/

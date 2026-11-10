@@ -29,6 +29,7 @@ import 'resources/reports_api.dart';
 import 'resources/retention_api.dart';
 import 'resources/roles_api.dart';
 import 'resources/settings_api.dart';
+import 'resources/search_api.dart';
 import 'resources/sharing_api.dart';
 import 'resources/signature_api.dart';
 import 'resources/users_api.dart';
@@ -96,4 +97,5 @@ final licenseApiProvider = Provider<LicenseApi>((ref) => LicenseApi(ref.watch(ap
 final brandingApiProvider = Provider<BrandingApi>((ref) => BrandingApi(ref.watch(apiClientProvider)));
 final sharingApiProvider = Provider<SharingApi>((ref) => SharingApi(ref.watch(apiClientProvider)));
 final apiKeysApiProvider = Provider<ApiKeysApi>((ref) => ApiKeysApi(ref.watch(apiClientProvider)));
+final searchApiProvider = Provider<SearchApi>((ref) => SearchApi(ref.watch(apiClientProvider)));
 final signatureApiProvider = Provider<SignatureApi>((ref) => SignatureApi(ref.watch(apiClientProvider)));

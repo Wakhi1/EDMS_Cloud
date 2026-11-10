@@ -45,16 +45,18 @@ async function notifyDepartment(departmentName, { type, title, body = null, rela
 }
 
 /**
- * Notify every active user holding a named role (e.g. 'Records Manager' for
- * escalations) — mirrors notifyDepartment exactly, just joining roles
- * instead of departments.
+ * Notify every active user holding a named role in [companyId] (e.g.
+ * 'Records Manager' for escalations) — mirrors notifyDepartment, just
+ * joining roles instead of departments. Role names repeat across
+ * companies, so the company is required; without one nobody is notified.
  */
-async function notifyRole(roleName, { type, title, body = null, relatedRecordType = null, relatedRecordId = null }) {
+async function notifyRole(roleName, { companyId, type, title, body = null, relatedRecordType = null, relatedRecordId = null }) {
   try {
+    if (!companyId) throw new Error('notifyRole needs a companyId');
     const [users] = await pool.query(
       `SELECT u.id FROM users u JOIN roles r ON r.id = u.role_id
-       WHERE r.name = ? AND u.is_active = 1`,
-      [roleName]
+       WHERE r.name = ? AND u.company_id = ? AND u.is_active = 1`,
+      [roleName, companyId]
     );
     await Promise.all(users.map((u) => createNotification({ userId: u.id, type, title, body, relatedRecordType, relatedRecordId })));
   } catch (err) {
@@ -67,15 +69,17 @@ async function notifyRole(roleName, { type, title, body = null, relatedRecordTyp
  * (e.g. 'permissions' for access-request approvers) — mirrors notifyRole,
  * but resolves the role set dynamically from role_module_permissions
  * instead of a single hardcoded role name, since which roles can edit a
- * given module is admin-configurable via the Permission Matrix.
+ * given module is admin-configurable via the Permission Matrix. Only
+ * [companyId]'s users — required, without one nobody is notified.
  */
-async function notifyModuleEditors(moduleName, { type, title, body = null, relatedRecordType = null, relatedRecordId = null }) {
+async function notifyModuleEditors(moduleName, { companyId, type, title, body = null, relatedRecordType = null, relatedRecordId = null }) {
   try {
+    if (!companyId) throw new Error('notifyModuleEditors needs a companyId');
     const [users] = await pool.query(
       `SELECT DISTINCT u.id FROM users u
-       JOIN role_module_permissions rmp ON rmp.role_id = u.role_id
-       WHERE rmp.module = ? AND rmp.can_edit = 1 AND u.is_active = 1`,
-      [moduleName]
+       JOIN role_module_permissions rmp ON rmp.role_id = u.role_id AND rmp.company_id = u.company_id
+       WHERE rmp.module = ? AND rmp.can_edit = 1 AND u.company_id = ? AND u.is_active = 1`,
+      [moduleName, companyId]
     );
     await Promise.all(users.map((u) => createNotification({ userId: u.id, type, title, body, relatedRecordType, relatedRecordId })));
   } catch (err) {

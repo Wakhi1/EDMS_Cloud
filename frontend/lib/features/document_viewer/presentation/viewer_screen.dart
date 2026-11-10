@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
@@ -61,6 +62,9 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
   bool _downloading = false;
   bool _routing = false;
   bool _declaring = false;
+
+  /// 0 = preview, 1 = extracted text.
+  int _tab = 0;
 
   bool _previewLoading = false;
   Uint8List? _previewBytes;
@@ -192,98 +196,199 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
   Widget build(BuildContext context) {
     final doc = widget.doc;
     final tokens = context.tokens;
-    final textTheme = Theme.of(context).textTheme;
     final width = MediaQuery.sizeOf(context).width;
-    final showPanelBeside = width >= 900;
+    final showPanelBeside = width >= 1000;
+    final narrow = width < 640;
+
+    // --- Header: breadcrumb, title, status line, actions ---------------------
+    Widget crumb(String label, {VoidCallback? onTap}) => InkWell(
+      onTap: onTap,
+      child: Text(
+        label,
+        style: TextStyle(fontSize: 11.5, color: onTap != null ? tokens.accD : tokens.ink3, fontWeight: onTap != null ? FontWeight.w600 : FontWeight.w400),
+      ),
+    );
+    final folderParts = (doc.folderPath ?? '').split(' / ').where((p) => p.isNotEmpty).toList();
+    final breadcrumb = Wrap(
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 4,
+      children: [
+        InkWell(
+          onTap: () => context.go(RoutePaths.repository),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(PhosphorIconsRegular.caretLeft, size: 12, color: tokens.accD),
+              const SizedBox(width: 2),
+              Text('Repository', style: TextStyle(fontSize: 11.5, color: tokens.accD, fontWeight: FontWeight.w600)),
+            ],
+          ),
+        ),
+        for (final part in folderParts) ...[Icon(PhosphorIconsRegular.caretRight, size: 10, color: tokens.ink3), crumb(part)],
+        Icon(PhosphorIconsRegular.caretRight, size: 10, color: tokens.ink3),
+        crumb(doc.recordNo),
+      ],
+    );
+
+    Widget chip(String label, Color color) => Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      color: color.withValues(alpha: 0.12),
+      child: Text(label.toUpperCase(), style: TextStyle(fontSize: 9.5, letterSpacing: 0.5, fontWeight: FontWeight.w800, color: color)),
+    );
+    final classificationColor = switch (doc.classification) {
+      'confidential' => tokens.bad,
+      'restricted' => tokens.warn,
+      'public' => tokens.ok,
+      _ => tokens.info,
+    };
+
+    final busy = const SizedBox(height: 14, width: 14, child: CircularProgressIndicator(strokeWidth: 2));
+    final actions = Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        ElevatedButton.icon(
+          onPressed: _downloading ? null : _download,
+          icon: _downloading ? busy : const Icon(PhosphorIconsRegular.downloadSimple, size: 15),
+          label: const Text('Download'),
+        ),
+        if (doc.status == 'approved')
+          OutlinedButton.icon(
+            onPressed: _declaring ? null : _declareFinal,
+            icon: _declaring ? busy : const Icon(PhosphorIconsRegular.sealCheck, size: 15),
+            label: const Text('Declare final'),
+          )
+        else if (doc.status == 'draft' || doc.status == 'rejected')
+          OutlinedButton.icon(
+            onPressed: _routing ? null : _routeForApproval,
+            icon: _routing ? busy : const Icon(PhosphorIconsRegular.flowArrow, size: 15),
+            label: const Text('Route for approval'),
+          ),
+        PopupMenuButton<String>(
+          tooltip: 'More actions',
+          icon: Icon(PhosphorIconsBold.dotsThreeVertical, size: 18, color: tokens.ink2),
+          onSelected: (v) {
+            switch (v) {
+              case 'versions':
+                context.go(RoutePaths.versionsFor('${doc.id}'));
+              case 'access':
+                context.go('/permissions/document/${doc.id}');
+              case 'route':
+                _routeForApproval();
+            }
+          },
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'versions', child: Text('Version history')),
+            const PopupMenuItem(value: 'access', child: Text('Manage access')),
+            if (doc.status != 'draft' && doc.status != 'rejected') const PopupMenuItem(value: 'route', child: Text('Route for approval')),
+          ],
+        ),
+      ],
+    );
+
+    final header = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        breadcrumb,
+        const SizedBox(height: 8),
+        Flex(
+          direction: narrow ? Axis.vertical : Axis.horizontal,
+          crossAxisAlignment: narrow ? CrossAxisAlignment.start : CrossAxisAlignment.end,
+          children: [
+            Flexible(
+              fit: narrow ? FlexFit.loose : FlexFit.tight,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(doc.title, style: Theme.of(context).textTheme.titleLarge, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(doc.recordNo, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.accD)),
+                      StatusChip.forDocumentStatus(doc.status),
+                      chip(doc.classification, classificationColor),
+                      if (doc.documentType != null) Text(doc.documentType!, style: TextStyle(fontSize: 12, color: tokens.ink2)),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            SizedBox(width: narrow ? 0 : 16, height: narrow ? 12 : 0),
+            actions,
+          ],
+        ),
+      ],
+    );
+
+    // --- Details panel -------------------------------------------------------
+    Widget section(String title, List<(String, String?)> rows) {
+      final present = rows.where((r) => r.$2 != null && r.$2!.isNotEmpty).toList();
+      if (present.isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title.toUpperCase(), style: TextStyle(fontSize: 10, letterSpacing: 0.8, fontWeight: FontWeight.w700, color: tokens.ink3)),
+            const SizedBox(height: 6),
+            for (final (k, v) in present)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 3),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(width: 104, child: Text(k, style: TextStyle(fontSize: 12, color: tokens.ink2))),
+                    Expanded(child: SelectableText(v!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500))),
+                  ],
+                ),
+              ),
+          ],
+        ),
+      );
+    }
+
+    String? sizeLabel() {
+      final bytes = doc.sizeBytes;
+      if (bytes == null) return null;
+      if (bytes < 1024) return '$bytes B';
+      if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+
+    String? day(String? iso) {
+      final t = DateTime.tryParse(iso ?? '')?.toLocal();
+      if (t == null) return null;
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      return '${t.day} ${months[t.month - 1]} ${t.year}';
+    }
 
     final panel = Container(
       decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(doc.title, style: textTheme.titleSmall),
-          Text(doc.recordNo, style: TextStyle(fontSize: 12, color: tokens.ink2)),
-          const SizedBox(height: 10),
-          StatusChip.forDocumentStatus(doc.status),
-          const SizedBox(height: 10),
-          for (final (k, v) in <(String, String)>[
-            ('Type', doc.documentType ?? '—'),
-            ('Department', doc.department ?? '—'),
-            ('Custodian', doc.ownerName ?? '—'),
-            ('Version', doc.currentVersionNo != null ? 'v${doc.currentVersionNo}' : '—'),
-            ('Pages', doc.pagesLabel),
-            ('Classification', doc.classification),
-            ('File plan', doc.folderPath ?? '—'),
-            ('Member', doc.memberName ?? doc.memberNumber ?? '—'),
-          ])
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 3),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(width: 96, child: Text(k.toUpperCase(), style: textTheme.labelSmall)),
-                  Expanded(child: Text(v, style: const TextStyle(fontSize: 12.5))),
-                ],
-              ),
-            ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: double.infinity,
-            child: ElevatedButton(
-              onPressed: _downloading ? null : _download,
-              child: _downloading
-                  ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                  : const Text('Download'),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton(
-              onPressed: _routing ? null : _routeForApproval,
-              child: _routing
-                  ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Text('Route for approval'),
-            ),
-          ),
-          if (doc.status == 'approved') ...[
-            const SizedBox(height: 8),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                onPressed: _declaring ? null : _declareFinal,
-                child: _declaring
-                    ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))
-                    : const Text('Declare final'),
-              ),
-            ),
-          ],
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton(
-              onPressed: () => context.go(RoutePaths.versionsFor('${doc.id}')),
-              child: const Text('Version history'),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton(
-              onPressed: () => context.go('/permissions/document/${doc.id}'),
-              child: const Text('Manage access'),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: double.infinity,
-            child: OutlinedButton(
-              onPressed: () => context.go(RoutePaths.repository),
-              child: const Text('Back to repository'),
-            ),
-          ),
+          section('Record', [
+            ('Record no.', doc.recordNo),
+            ('Type', doc.documentType),
+            ('File plan', doc.folderPath),
+            ('Department', doc.department),
+            ('Custodian', doc.ownerName),
+          ]),
+          section('Member', [('Name', doc.memberName), ('Number', doc.memberNumber)]),
+          section('File', [
+            ('File name', doc.fileName),
+            ('Version', doc.currentVersionNo != null ? 'v${doc.currentVersionNo}' : null),
+            ('Pages', doc.pageCount != null ? doc.pagesLabel : null),
+            ('Size', sizeLabel()),
+            ('Stored in', doc.storageProvider),
+          ]),
+          section('History', [('Registered', day(doc.createdAt)), ('Last updated', day(doc.updatedAt))]),
         ],
       ),
     );
@@ -329,9 +434,12 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
     } else if (_previewBytes case final bytes?) {
       final contentType = _previewContentType ?? '';
 
-      Widget framed(Widget child, {double height = 640}) => Container(
-            height: height,
-            decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+      // The viewer panel around it draws the border; size to the window so
+      // the document gets the room (between 480 and 1000 px tall).
+      final fill = (MediaQuery.sizeOf(context).height - 240).clamp(480.0, 1000.0);
+      Widget framed(Widget child, {double? height}) => Container(
+            height: height ?? fill,
+            color: tokens.surf2.withValues(alpha: 0.4),
             child: child,
           );
 
@@ -341,7 +449,6 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
       if (contentType.startsWith('image/')) {
         renderedPreview = framed(
           InteractiveViewer(child: Center(child: Image.memory(bytes, fit: BoxFit.contain))),
-          height: 520,
         );
       } else if (contentType == 'application/pdf') {
         renderedPreview = framed(PdfPreview(bytes: bytes));
@@ -375,33 +482,68 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
       );
     }
 
-    final preview = Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        renderedPreview,
-        const SizedBox(height: 16),
-        ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 420),
-          child: ExtractedTextPanel(documentId: doc.id),
+    Widget tab(int index, String label, IconData icon) => InkWell(
+      onTap: () => setState(() => _tab = index),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: _tab == index ? tokens.acc : Colors.transparent, width: 2)),
         ),
-      ],
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 14, color: _tab == index ? tokens.accD : tokens.ink2),
+            const SizedBox(width: 6),
+            Text(label, style: TextStyle(fontSize: 12.5, fontWeight: _tab == index ? FontWeight.w600 : FontWeight.w400)),
+          ],
+        ),
+      ),
+    );
+
+    final preview = Container(
+      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: tokens.line)),
+            ),
+            child: Row(
+              children: [
+                tab(0, 'Preview', PhosphorIconsRegular.eye),
+                tab(1, 'Extracted text', PhosphorIconsRegular.textAa),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: _tab == 0 ? renderedPreview : SizedBox(height: 600, child: ExtractedTextPanel(documentId: doc.id)),
+          ),
+        ],
+      ),
     );
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(18),
-      child: showPanelBeside
-          ? Row(
+      padding: EdgeInsets.fromLTRB(narrow ? 12 : 20, 14, narrow ? 12 : 20, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          const SizedBox(height: 16),
+          if (showPanelBeside)
+            Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(child: preview),
                 const SizedBox(width: 16),
-                SizedBox(width: 280, child: panel),
+                SizedBox(width: 300, child: panel),
               ],
             )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [panel, const SizedBox(height: 16), preview],
-            ),
+          else ...[preview, const SizedBox(height: 16), panel],
+        ],
+      ),
     );
   }
 }

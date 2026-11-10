@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/auth/deployment_access_provider.dart';
 import '../../../../core/models/folder_row.dart';
 import '../../../../core/theme/pspf_tokens.dart';
 import '../../../integrations/presentation/storage_browser_dialog.dart';
@@ -128,7 +129,9 @@ class _CreateFolderDialogState extends ConsumerState<CreateFolderDialog> {
                         style: TextStyle(fontSize: 12, color: tokens.ink2),
                       ),
                     ),
-                    TextButton(onPressed: () => _browsePrefix(storageOptions), child: const Text('Browse / New folder')),
+                    // Shared storage buckets are browsable by the deployment's own company only.
+                    if (ref.watch(isHomeCompanyProvider))
+                      TextButton(onPressed: () => _browsePrefix(storageOptions), child: const Text('Browse / New folder')),
                   ],
                 ),
               ],

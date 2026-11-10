@@ -46,8 +46,13 @@ const kIntegrationGuides = <String, IntegrationGuide>{
     summary: 'Captures files dropped into a folder on this server. For a folder on someone\'s own PC, use the Local agent instead.',
     steps: [
       'Files are read from the server\'s intake directory (WATCHED_INTAKE_ROOT in the backend .env, default ./watched-intake).',
-      'Subfolder: leave blank for the whole intake directory, or name a subfolder inside it.',
-      'Choose the destination Repository folder, set a poll interval in seconds, tick Enabled and Save.',
+      '"Pick up files from": leave blank for the whole intake directory, or name a subfolder inside it.',
+      'Destination folder: the Repository folder captured files are filed into. They are stored wherever that folder stores its documents (shown under the picker).',
+      'Set a poll interval in seconds, tick Enabled and Save.',
+    ],
+    tips: [
+      'Until a destination folder is chosen, nothing is captured — files wait in the intake directory.',
+      'Local agents use this destination too, unless their key has its own (Local agent keys).',
     ],
   ),
   'aws_s3': IntegrationGuide(
@@ -105,10 +110,17 @@ const kIntegrationGuides = <String, IntegrationGuide>{
     ],
   ),
   'sms': IntegrationGuide(
-    summary: 'Sends one-time passcodes by SMS for multi-factor sign-in (Vonage).',
+    summary: 'Sends one-time passcodes by SMS for multi-factor sign-in, through Vonage or httpSMS.',
     steps: [
-      'Create a Vonage API account; copy the API key and secret into the backend .env (VONAGE_API_KEY / VONAGE_API_SECRET).',
-      'Sender ID: up to 11 letters shown as the sender, e.g. DOCSECURE. Tick Enabled and Save.',
+      'Pick the Provider. You can switch at any time — each provider\'s settings are kept.',
+      'Vonage: create a Vonage API account; copy the API key and secret into the backend .env (VONAGE_API_KEY / VONAGE_API_SECRET). '
+          'Sender ID: up to 11 letters shown as the sender, e.g. DOCSECURE.',
+      'httpSMS: install the httpSMS app on an Android phone with a SIM and sign in at httpsms.com with the same account. '
+          'Copy the API key from httpsms.com → Settings, paste it here, and enter that phone\'s number (e.g. +26876123456).',
+      'Tick Enabled, Save, then Test connection.',
+    ],
+    tips: [
+      'httpSMS sends from the phone\'s own SIM, so normal SMS charges apply and the phone must stay on, charged and online.',
     ],
   ),
   'webhook': IntegrationGuide(

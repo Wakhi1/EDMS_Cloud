@@ -63,26 +63,35 @@ class SearchScreen extends ConsumerStatefulWidget {
 }
 
 class _SearchScreenState extends ConsumerState<SearchScreen> {
-  late final _controller = TextEditingController(text: _initialQuery());
+  final _controller = TextEditingController();
   bool _showFilters = false;
 
-  String _initialQuery() {
-    final uri = GoRouterState.of(context).uri;
-    return uri.queryParameters['q'] ?? '';
-  }
+  /// The ?q= this screen last applied. The header search navigates here with
+  /// a new ?q= even while this screen is already open — the screen isn't
+  /// rebuilt from scratch then, so the query must follow the URL on every
+  /// build, not only when the screen first opens.
+  String? _appliedUriQuery;
 
-  @override
-  void initState() {
-    super.initState();
+  void _syncWithUrl() {
+    final uriQuery = GoRouterState.of(context).uri.queryParameters['q'] ?? '';
+    if (uriQuery == _appliedUriQuery) return;
+    _appliedUriQuery = uriQuery;
+    if (uriQuery.isEmpty) return;
+    _controller.text = uriQuery;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_controller.text.isNotEmpty) {
-        ref.read(_searchQueryProvider.notifier).state = _controller.text;
-      }
+      if (mounted) ref.read(_searchQueryProvider.notifier).state = uriQuery;
     });
   }
 
   @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    _syncWithUrl();
     final tokens = context.tokens;
     final resultsAsync = ref.watch(_searchResultsProvider);
     final q = ref.watch(_searchQueryProvider);

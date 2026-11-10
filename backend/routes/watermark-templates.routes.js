@@ -19,7 +19,7 @@ const { pool } = require('../config/db');
 const { ok, fail } = require('../utils/apiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middleware/auth.middleware');
-const { requireModuleAccess, allowRoles } = require('../middleware/rbac.middleware');
+const { requireModuleAccess, allowRoles, requireHomeCompanyAdmin } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
 const { getSettingInt } = require('../services/settings.service');
 
@@ -51,6 +51,8 @@ router.get('/active', requireModuleAccess('settings'), asyncHandler(async (req, 
 router.put(
   '/active',
   allowRoles('System Administrator'),
+  // One active watermark for the whole deployment (a system setting).
+  requireHomeCompanyAdmin,
   [body('templateId').isInt()],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);

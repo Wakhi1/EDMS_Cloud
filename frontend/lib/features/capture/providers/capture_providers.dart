@@ -36,3 +36,13 @@ final captureBatchDetailProvider = FutureProvider.autoDispose.family<CaptureBatc
 final captureConnectorStatusProvider = FutureProvider.autoDispose<List<CaptureConnectorStatus>>((ref) {
   return ref.watch(captureBatchesApiProvider).connectorStatus();
 });
+
+/// Files a channel captured — (source, status, search).
+final capturedFilesProvider = FutureProvider.autoDispose.family<List<CapturedFile>, ({String source, String? status, String q})>((ref, key) {
+  return ref.watch(captureBatchesApiProvider).items(source: key.source, status: key.status, q: key.q);
+});
+
+/// The watched folder's files on the server (home company only).
+final watchedFolderFilesProvider = FutureProvider.autoDispose<WatchedFolderFiles>((ref) {
+  return ref.watch(captureBatchesApiProvider).watchedFolderFiles();
+});

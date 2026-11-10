@@ -18,7 +18,7 @@ const { pool } = require('../config/db');
 const { ok, fail } = require('../utils/apiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middleware/auth.middleware');
-const { requireModuleAccess, allowRoles } = require('../middleware/rbac.middleware');
+const { requireModuleAccess, allowRoles, requireHomeCompany } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
 const { providers: STORAGE_PROVIDERS } = require('../services/storage/storage.service');
 const emailService = require('../services/email.service');
@@ -44,6 +44,7 @@ const SECRET_FIELDS = {
   ftp: ['password'],
   email_intake: ['password'],
   smtp: ['password'],
+  sms: ['httpsmsApiKey'],
   aws_s3: ['secretAccessKey'],
   azure_blob: ['connectionString'],
   gcp_storage: ['serviceAccountJson'],
@@ -80,6 +81,12 @@ router.get('/storage-options', requireModuleAccess('capture'), asyncHandler(asyn
   );
   return ok(res, rows);
 }));
+
+// Everything below configures or browses shared, deployment-wide systems
+// (storage buckets, SMTP, SMS, AD, intake connectors) and returns their
+// config — home company only. The two lookups above stay open to every
+// company because uploads need to know where files go.
+router.use(requireHomeCompany);
 
 /** PUT /api/integrations/storage-location — switch which provider new uploads go to. */
 router.put('/storage-location', allowRoles('System Administrator'), asyncHandler(async (req, res) => {
@@ -228,7 +235,7 @@ router.get('/:id/browse', requireModuleAccess('capture'), asyncHandler(async (re
   // system areas at the root so they aren't mistaken for foreign content.
   const files = listing.files.filter(isImportable);
   const keyFor = (name) => (prefix ? `${prefix}/${name}` : name);
-  const registered = await registeredKeys(req.params.id, files.map(keyFor));
+  const registered = await registeredKeys(req.params.id, files.map(keyFor), req.user.companyId);
   const [folderRows] = await pool.query(
     'SELECT id, path, storage_prefix FROM folders WHERE company_id = ? AND storage_provider_id = ? AND storage_prefix IS NOT NULL',
     [req.user.companyId, req.params.id]

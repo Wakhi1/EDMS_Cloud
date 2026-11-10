@@ -50,26 +50,39 @@ class RepositoryScreen extends ConsumerWidget {
               final title = Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(recycleBin ? 'Recycle bin' : 'Repository', style: Theme.of(context).textTheme.titleMedium),
-                  Text(recycleBin ? 'Records / Repository / Recycle bin' : 'Records / Repository', style: TextStyle(fontSize: 11, color: context.tokens.ink3)),
+                  Text(recycleBin ? 'Recycle bin' : 'Repository', style: Theme.of(context).textTheme.titleLarge),
+                  Text(
+                    recycleBin ? 'Archived records — restore them, or empty the bin to dispose of them' : 'Browse, open and manage your records',
+                    style: TextStyle(fontSize: 12, color: context.tokens.ink2),
+                  ),
                 ],
               );
               final filterBar = _FilterBar();
               const viewToggle = Row(mainAxisSize: MainAxisSize.min, children: [_DetailsToggle(), SizedBox(width: 6), _ViewModeToggle()]);
               const recycleToggle = _RecycleBinToggle();
               const emptyBinButton = _EmptyRecycleBinButton();
-              if (constraints.maxWidth < 640) {
+              final upload = recycleBin
+                  ? const SizedBox.shrink()
+                  : Padding(
+                      padding: const EdgeInsets.only(left: 8),
+                      child: ElevatedButton.icon(
+                        onPressed: () => context.go('/upload'),
+                        icon: const Icon(Icons.upload_outlined, size: 16),
+                        label: const Text('Upload'),
+                      ),
+                    );
+              if (constraints.maxWidth < 760) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(children: [title, const Spacer(), emptyBinButton, recycleToggle, const SizedBox(width: 8), viewToggle]),
+                    Row(children: [Expanded(child: title), upload]),
                     const SizedBox(height: 10),
-                    filterBar,
+                    Row(children: [Expanded(child: filterBar), emptyBinButton, recycleToggle, const SizedBox(width: 8), viewToggle]),
                   ],
                 );
               }
               return Row(
-                children: [title, const Spacer(), filterBar, const SizedBox(width: 8), emptyBinButton, recycleToggle, const SizedBox(width: 8), viewToggle],
+                children: [title, const Spacer(), filterBar, const SizedBox(width: 8), emptyBinButton, recycleToggle, const SizedBox(width: 8), viewToggle, upload],
               );
             },
           ),
@@ -78,6 +91,12 @@ class RepositoryScreen extends ConsumerWidget {
           padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
           child: _RepositoryStats(docs: documentsAsync.valueOrNull, recycleBin: recycleBin),
         ),
+        // Without the folder tree (narrow windows) there was no way to move between folders.
+        if (!showTree && !recycleBin)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(18, 0, 18, 10),
+            child: _NarrowFolderPicker(),
+          ),
         Expanded(
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 18),
@@ -246,6 +265,28 @@ class _CollapsedDetailsTab extends ConsumerWidget {
           child: Icon(Icons.chevron_left, size: 18, color: tokens.ink2),
         ),
       ),
+    );
+  }
+}
+
+/// Folder selector for windows too narrow for the folder tree.
+class _NarrowFolderPicker extends ConsumerWidget {
+  const _NarrowFolderPicker();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final folders = [...(ref.watch(foldersProvider).valueOrNull ?? const <FolderRow>[])]..sort((a, b) => a.path.compareTo(b.path));
+    final filters = ref.watch(repositoryFiltersProvider);
+    return DropdownButtonFormField<int?>(
+      key: ValueKey(filters.folderId),
+      initialValue: folders.any((f) => f.id == filters.folderId) ? filters.folderId : null,
+      isExpanded: true,
+      decoration: const InputDecoration(isDense: true, labelText: 'Folder', prefixIcon: Icon(Icons.folder_outlined, size: 18)),
+      items: [
+        const DropdownMenuItem<int?>(value: null, child: Text('All records')),
+        for (final f in folders) DropdownMenuItem<int?>(value: f.id, child: Text(f.path, overflow: TextOverflow.ellipsis)),
+      ],
+      onChanged: (v) => ref.read(repositoryFiltersProvider.notifier).state = filters.copyWith(folderId: () => v),
     );
   }
 }

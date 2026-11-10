@@ -6,6 +6,7 @@ import '../../../core/models/capture_source_stat.dart';
 import '../../../core/models/claim_turnaround_point.dart';
 import '../../../core/models/count_item.dart';
 import '../../../core/models/report_template_row.dart';
+import '../../../core/models/reports_summary.dart';
 import '../../../core/models/retention_status_stat.dart';
 
 /// Every KPI/graph section the Reports screen can show, in display order —
@@ -85,6 +86,21 @@ class ReportsFilters {
 }
 
 final reportsFiltersProvider = StateProvider<ReportsFilters>((ref) => const ReportsFilters());
+
+/// KPIs, previous-period comparison and key findings for the current filters.
+final reportsSummaryProvider = FutureProvider.autoDispose<ReportsSummary>((ref) {
+  final f = ref.watch(reportsFiltersProvider);
+  return ref.watch(reportsApiProvider).summary(
+        from: f.from, to: f.to, departmentId: f.departmentId, documentTypeId: f.documentTypeId, folderId: f.folderId, classification: f.classification,
+      );
+});
+
+/// Section keys this role may see — every section until the summary
+/// arrives, then exactly what the server allows (audit sections need the
+/// Audit module), so a role never sees a card it would get a 403 for.
+final reportsAllowedSectionsProvider = Provider.autoDispose<Set<String>>((ref) {
+  return ref.watch(reportsSummaryProvider).valueOrNull?.allowedSections ?? kAllReportSectionKeys.difference(const {'audit-actions', 'top-users'});
+});
 
 final reportsByStatusProvider = FutureProvider.autoDispose<List<CountItem>>((ref) {
   final f = ref.watch(reportsFiltersProvider);

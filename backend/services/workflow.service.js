@@ -119,12 +119,13 @@ async function autoTriggerWorkflow({ documentId, documentTypeId, folderId, ip })
   const [[workflow]] = await pool.query(
     `SELECT id FROM workflows
      WHERE is_active = 1
+       AND company_id = (SELECT company_id FROM documents WHERE id = ?)
        AND (trigger_doc_type_id IS NULL OR trigger_doc_type_id = ?)
        AND (trigger_folder_id IS NULL OR trigger_folder_id = ?)
        AND (trigger_doc_type_id IS NOT NULL OR trigger_folder_id IS NOT NULL)
      ORDER BY (trigger_doc_type_id IS NOT NULL) + (trigger_folder_id IS NOT NULL) DESC
      LIMIT 1`,
-    [documentTypeId, folderId]
+    [documentId, documentTypeId, folderId]
   );
   if (!workflow) return null;
   return startWorkflowInstance({ workflowId: workflow.id, documentId, userId: null, ip });

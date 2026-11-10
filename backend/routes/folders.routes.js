@@ -14,6 +14,7 @@ const { requireModuleAccess } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
 const aclService = require('../services/acl.service');
 const storageService = require('../services/storage/storage.service');
+const { firstForeignReference, unknownReferenceMessage } = require('../utils/companyScope');
 
 const router = express.Router();
 router.use(authenticate);
@@ -21,8 +22,8 @@ router.use(authenticate);
 /** GET /api/folders?departmentId=&retentionClassId= — flat list (client builds the tree from parent_id). */
 router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res) => {
   const { departmentId, retentionClassId } = req.query;
-  const clauses = [];
-  const params = [];
+  const clauses = ['f.company_id = ?'];
+  const params = [req.user.companyId];
   if (departmentId) { clauses.push('f.department_id = ?'); params.push(departmentId); }
   if (retentionClassId) { clauses.push('f.retention_class_id = ?'); params.push(retentionClassId); }
   const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
@@ -61,9 +62,11 @@ router.post(
     if (storageProviderId && !storageService.providers[storageProviderId]) {
       return fail(res, `"${storageProviderId}" is not a known storage provider`, 422);
     }
+    const foreign = await firstForeignReference(req.user.companyId, { departments: departmentId, retention_classes: retentionClassId });
+    if (foreign) return fail(res, unknownReferenceMessage(foreign), 422);
     let path = name;
     if (parentId) {
-      const [[parent]] = await pool.query('SELECT path FROM folders WHERE id = ?', [parentId]);
+      const [[parent]] = await pool.query('SELECT path FROM folders WHERE id = ? AND company_id = ?', [parentId, req.user.companyId]);
       if (!parent) return fail(res, 'Parent folder not found', 404);
       path = `${parent.path} / ${name}`;
     }
@@ -99,6 +102,8 @@ router.put(
     if (storageProviderId && !storageService.providers[storageProviderId]) {
       return fail(res, `"${storageProviderId}" is not a known storage provider`, 422);
     }
+    const foreign = await firstForeignReference(req.user.companyId, { departments: departmentId, retention_classes: retentionClassId });
+    if (foreign) return fail(res, unknownReferenceMessage(foreign), 422);
     const newName = name !== undefined ? name : folder.name;
     const newParentId = parentId !== undefined ? (parentId || null) : folder.parent_id;
     const newStorageProviderId = storageProviderId !== undefined ? (storageProviderId || null) : folder.storage_provider_id;
@@ -107,7 +112,7 @@ router.put(
     let newPath = newName;
     if (newParentId) {
       if (Number(newParentId) === folder.id) return fail(res, 'A folder cannot be its own parent', 400);
-      const [[parent]] = await pool.query('SELECT path FROM folders WHERE id = ?', [newParentId]);
+      const [[parent]] = await pool.query('SELECT path FROM folders WHERE id = ? AND company_id = ?', [newParentId, req.user.companyId]);
       if (!parent) return fail(res, 'Parent folder not found', 404);
       newPath = `${parent.path} / ${newName}`;
     }
@@ -125,10 +130,11 @@ router.put(
          newStorageProviderId, newStoragePrefix, folder.id]
       );
       if (oldPath !== newPath) {
-        // Re-prefix every descendant's materialised path.
+        // Re-prefix every descendant's materialised path — this company's
+        // only: another organisation can have a folder with the same path.
         await conn.query(
-          `UPDATE folders SET path = CONCAT(?, SUBSTRING(path, ?)) WHERE path LIKE ?`,
-          [newPath, oldPath.length + 1, `${oldPath} / %`]
+          `UPDATE folders SET path = CONCAT(?, SUBSTRING(path, ?)) WHERE path LIKE ? AND company_id = ?`,
+          [newPath, oldPath.length + 1, `${oldPath} / %`, folder.company_id]
         );
       }
       await conn.commit();

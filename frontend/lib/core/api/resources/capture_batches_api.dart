@@ -78,6 +78,50 @@ class CaptureBatchesApi {
     _client.unwrap(response, (_) => null);
   }
 
+  /// Files a channel captured. [source]: a capture source, or 'uploads' for manual + device uploads.
+  Future<List<CapturedFile>> items({String? source, String? status, String? q}) async {
+    final response = await _client.get(
+      Endpoints.captureItems,
+      queryParameters: {'source': ?source, 'status': ?status, if (q != null && q.isNotEmpty) 'q': q},
+    );
+    return _client.unwrapList(response, CapturedFile.fromJson);
+  }
+
+  /// Checks an intake connector now. Returns the server's summary message.
+  Future<String> runConnector(String id) async {
+    final response = await _client.post(Endpoints.captureConnectorRun(id));
+    return _client.unwrap(response, (data) => '${(data as Map<String, dynamic>)['message'] ?? 'Done'}');
+  }
+
+  Future<WatchedFolderFiles> watchedFolderFiles() async {
+    final response = await _client.get(Endpoints.watchedFolderFiles);
+    return _client.unwrap(response, (data) => WatchedFolderFiles.fromJson(data as Map<String, dynamic>));
+  }
+
+  /// Drops files into the watched folder's inbox on the server.
+  Future<List<String>> addToWatchedFolder(List<({List<int> bytes, String fileName, String mimeType})> files) async {
+    final formData = FormData.fromMap({
+      'files': [for (final f in files) MultipartFile.fromBytes(f.bytes, filename: f.fileName, contentType: DioMediaType.parse(f.mimeType))],
+    });
+    final response = await _client.post(Endpoints.watchedFolderFiles, data: formData);
+    return _client.unwrap(response, (data) => [for (final s in ((data as Map<String, dynamic>)['saved'] as List? ?? const [])) '$s']);
+  }
+
+  Future<List<int>> watchedFolderFileBytes(String area, String name) async {
+    final response = await _client.get(Endpoints.watchedFolderFile(area, name), options: Options(responseType: ResponseType.bytes));
+    return (response.data as List<int>?) ?? const [];
+  }
+
+  Future<void> deleteWatchedFolderFile(String area, String name) async {
+    final response = await _client.delete(Endpoints.watchedFolderFile(area, name));
+    _client.unwrap(response, (_) => null);
+  }
+
+  Future<void> requeueWatchedFolderFile(String area, String name) async {
+    final response = await _client.post('${Endpoints.watchedFolderFile(area, name)}/requeue');
+    _client.unwrap(response, (_) => null);
+  }
+
   /// GET /api/capture-batches/export.csv — raw text/csv body, not the
   /// {success,data} envelope, same pattern as AuditApi.exportCsv().
   Future<({List<int> bytes, String fileName})> exportCsv() async {

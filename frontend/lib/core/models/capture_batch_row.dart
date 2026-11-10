@@ -89,12 +89,27 @@ class CaptureBatchDetail {
 }
 
 class CaptureConnectorStatus {
-  const CaptureConnectorStatus({required this.id, required this.name, required this.status, this.lastSyncAt});
+  const CaptureConnectorStatus({
+    required this.id,
+    required this.name,
+    required this.status,
+    this.lastSyncAt,
+    this.enabled = false,
+    this.destinationSet = false,
+    this.pollEvery,
+  });
 
   final String id;
   final String name;
   final String status;
   final String? lastSyncAt;
+  final bool enabled;
+
+  /// Whether a destination Repository folder is chosen — nothing is captured without one.
+  final bool destinationSet;
+
+  /// e.g. "20 s" / "15 min".
+  final String? pollEvery;
 
   factory CaptureConnectorStatus.fromJson(Map<String, dynamic> json) {
     return CaptureConnectorStatus(
@@ -102,6 +117,134 @@ class CaptureConnectorStatus {
       name: json['name'] as String,
       status: json['status'] as String,
       lastSyncAt: json['last_sync_at'] as String?,
+      enabled: json['enabled'] == true,
+      destinationSet: json['destinationSet'] == true,
+      pollEvery: json['pollEvery'] as String?,
+    );
+  }
+}
+
+/// One file a channel captured (GET /api/capture-batches/items).
+class CapturedFile {
+  const CapturedFile({
+    required this.id,
+    required this.fileName,
+    required this.status,
+    required this.source,
+    required this.batchId,
+    required this.batchNo,
+    this.errorMessage,
+    this.capturedAt,
+    this.documentId,
+    this.recordNo,
+    this.title,
+    this.documentStatus,
+    this.folderPath,
+    this.mimeType,
+    this.sizeBytes,
+    this.pageCount,
+  });
+
+  final int id;
+  final String fileName;
+
+  /// succeeded | failed | duplicate.
+  final String status;
+  final String source;
+  final int batchId;
+  final String batchNo;
+  final String? errorMessage;
+  final DateTime? capturedAt;
+  final int? documentId;
+  final String? recordNo;
+  final String? title;
+  final String? documentStatus;
+  final String? folderPath;
+  final String? mimeType;
+  final int? sizeBytes;
+  final int? pageCount;
+
+  factory CapturedFile.fromJson(Map<String, dynamic> json) {
+    return CapturedFile(
+      id: _asInt(json['id']),
+      fileName: '${json['fileName'] ?? ''}',
+      status: '${json['status'] ?? ''}',
+      source: '${json['source'] ?? ''}',
+      batchId: _asInt(json['batchId']),
+      batchNo: '${json['batchNo'] ?? ''}',
+      errorMessage: json['errorMessage'] as String?,
+      capturedAt: DateTime.tryParse('${json['capturedAt']}'),
+      documentId: json['documentId'] == null ? null : _asInt(json['documentId']),
+      recordNo: json['recordNo'] as String?,
+      title: json['title'] as String?,
+      documentStatus: json['documentStatus'] as String?,
+      folderPath: json['folderPath'] as String?,
+      mimeType: json['mimeType'] as String?,
+      sizeBytes: json['sizeBytes'] == null ? null : _asInt(json['sizeBytes']),
+      pageCount: json['pageCount'] == null ? null : _asInt(json['pageCount']),
+    );
+  }
+}
+
+/// A file sitting in the watched folder on the server.
+class ServerFile {
+  const ServerFile({required this.name, required this.size, required this.modifiedAt, this.mimeType});
+
+  final String name;
+  final int size;
+  final DateTime? modifiedAt;
+  final String? mimeType;
+
+  factory ServerFile.fromJson(Map<String, dynamic> json) => ServerFile(
+    name: '${json['name']}',
+    size: _asInt(json['size']),
+    modifiedAt: DateTime.tryParse('${json['modifiedAt']}'),
+    mimeType: json['mimeType'] as String?,
+  );
+}
+
+/// GET /api/capture-batches/watched-folder/files.
+class WatchedFolderFiles {
+  const WatchedFolderFiles({
+    required this.root,
+    required this.inbox,
+    required this.processed,
+    required this.failed,
+    required this.inboxCount,
+    required this.processedCount,
+    required this.failedCount,
+    required this.enabled,
+    required this.destinationSet,
+  });
+
+  final String root;
+  final List<ServerFile> inbox;
+  final List<ServerFile> processed;
+  final List<ServerFile> failed;
+  final int inboxCount;
+  final int processedCount;
+  final int failedCount;
+  final bool enabled;
+  final bool destinationSet;
+
+  List<ServerFile> area(String name) => switch (name) {
+    'inbox' => inbox,
+    'processed' => processed,
+    _ => failed,
+  };
+
+  factory WatchedFolderFiles.fromJson(Map<String, dynamic> json) {
+    List<ServerFile> files(String key) => [for (final f in (json[key] as List? ?? const [])) ServerFile.fromJson(f as Map<String, dynamic>)];
+    return WatchedFolderFiles(
+      root: '${json['root'] ?? ''}',
+      inbox: files('inbox'),
+      processed: files('processed'),
+      failed: files('failed'),
+      inboxCount: _asInt(json['inboxCount']),
+      processedCount: _asInt(json['processedCount']),
+      failedCount: _asInt(json['failedCount']),
+      enabled: json['enabled'] == true,
+      destinationSet: json['destinationSet'] == true,
     );
   }
 }

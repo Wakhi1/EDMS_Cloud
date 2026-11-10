@@ -4,7 +4,9 @@ import '../../models/capacity_stats.dart';
 import '../../models/capture_source_stat.dart';
 import '../../models/claim_turnaround_point.dart';
 import '../../models/count_item.dart';
+import '../../models/dashboard_insights.dart';
 import '../../models/dashboard_summary.dart';
+import '../../models/reports_summary.dart';
 import '../../models/retention_status_stat.dart';
 import '../api_client.dart';
 import '../endpoints.dart';
@@ -130,6 +132,28 @@ class ReportsApi {
   Future<DashboardSummary> dashboardSummary() async {
     final response = await _client.get(Endpoints.dashboardSummary);
     return _client.unwrap(response, (data) => DashboardSummary.fromJson(data as Map<String, dynamic>));
+  }
+
+  /// GET /api/dashboard/insights — role- and access-shaped; never 403s.
+  Future<DashboardInsights> dashboardInsights() async {
+    final response = await _client.get(Endpoints.dashboardInsights);
+    return _client.unwrap(response, (data) => DashboardInsights.fromJson(data as Map<String, dynamic>));
+  }
+
+  /// GET /api/reports/summary — KPIs, previous-period comparison, key findings, allowed sections.
+  Future<ReportsSummary> summary({
+    String? from,
+    String? to,
+    int? departmentId,
+    int? documentTypeId,
+    int? folderId,
+    String? classification,
+  }) async {
+    final response = await _client.get(
+      Endpoints.reportsSummary,
+      queryParameters: _documentFilterParams(from: from, to: to, departmentId: departmentId, documentTypeId: documentTypeId, folderId: folderId, classification: classification),
+    );
+    return _client.unwrap(response, (data) => ReportsSummary.fromJson(data as Map<String, dynamic>));
   }
 
   Future<List<CountItem>> capturedOverTime({

@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/auth/deployment_access_provider.dart';
 import '../../../../core/theme/pspf_tokens.dart';
 import '../../../integrations/presentation/storage_browser_dialog.dart';
 
@@ -98,7 +100,14 @@ class _StorageLocationDialogState extends State<StorageLocationDialog> {
                     style: TextStyle(fontSize: 12.5, color: tokens.ink2),
                   ),
                 ),
-                TextButton(onPressed: _browse, child: const Text('Browse / New folder')),
+                // Browsing a storage bucket is for the company that runs the
+                // deployment only (the buckets are shared); others keep the
+                // automatic folder.
+                Consumer(
+                  builder: (context, ref, _) => ref.watch(isHomeCompanyProvider)
+                      ? TextButton(onPressed: _browse, child: const Text('Browse / New folder'))
+                      : const SizedBox.shrink(),
+                ),
               ],
             ),
           ],

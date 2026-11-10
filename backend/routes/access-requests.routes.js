@@ -19,6 +19,7 @@ const { requireModuleAccess } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
 const { createNotification, notifyModuleEditors } = require('../services/notifications.service');
 const { PERMISSION_LEVELS, TARGET_TYPES } = require('../config/constants');
+const { ownsAll } = require('../utils/companyScope');
 
 const router = express.Router();
 router.use(authenticate);
@@ -48,8 +49,8 @@ router.get('/mine', asyncHandler(async (req, res) => {
 /** GET /api/access-requests?status=pending — the review queue (defaults to pending only). */
 router.get('/', requireModuleAccess('permissions', true), asyncHandler(async (req, res) => {
   const status = req.query.status || 'pending';
-  const clause = status === 'all' ? '' : 'WHERE ar.status = ?';
-  const params = status === 'all' ? [] : [status];
+  const clause = status === 'all' ? 'WHERE ar.company_id = ?' : 'WHERE ar.company_id = ? AND ar.status = ?';
+  const params = status === 'all' ? [req.user.companyId] : [req.user.companyId, status];
   const [rows] = await pool.query(
     `SELECT ar.*, u.full_name AS requester_name, u2.full_name AS decided_by_name
      FROM access_requests ar
@@ -75,6 +76,9 @@ router.post(
 
     const { targetType, targetId, reason } = req.body;
     const requestedLevel = req.body.requestedLevel || 'view';
+    if (!await ownsAll(req.user.companyId, targetType === 'folder' ? 'folders' : 'documents', targetId)) {
+      return fail(res, 'Record not found', 404);
+    }
 
     const [existing] = await pool.query(
       `SELECT id FROM access_requests WHERE target_type = ? AND target_id = ? AND requester_id = ? AND status = 'pending'`,
@@ -90,6 +94,7 @@ router.post(
 
     const label = await labelFor(targetType, targetId);
     await notifyModuleEditors('permissions', {
+      companyId: req.user.companyId,
       type: 'access_requested',
       title: `${req.user.fullName || 'A user'} requested ${requestedLevel} access`,
       body: label,
@@ -107,7 +112,7 @@ router.post(
   '/:id/approve',
   requireModuleAccess('permissions', true),
   asyncHandler(async (req, res) => {
-    const [[reqRow]] = await pool.query('SELECT * FROM access_requests WHERE id = ?', [req.params.id]);
+    const [[reqRow]] = await pool.query('SELECT * FROM access_requests WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
     if (!reqRow) return fail(res, 'Request not found', 404);
     if (reqRow.status !== 'pending') return fail(res, 'This request has already been decided', 409);
 
@@ -151,7 +156,7 @@ router.post(
   '/:id/deny',
   requireModuleAccess('permissions', true),
   asyncHandler(async (req, res) => {
-    const [[reqRow]] = await pool.query('SELECT * FROM access_requests WHERE id = ?', [req.params.id]);
+    const [[reqRow]] = await pool.query('SELECT * FROM access_requests WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
     if (!reqRow) return fail(res, 'Request not found', 404);
     if (reqRow.status !== 'pending') return fail(res, 'This request has already been decided', 409);
 

@@ -94,6 +94,9 @@ class Endpoints {
   static const reportsByFolder = '/api/reports/by-folder';
   static const reportsCapacity = '/api/reports/capacity';
   static const dashboardSummary = '/api/dashboard/summary';
+  static const dashboardInsights = '/api/dashboard/insights';
+  static const reportsSummary = '/api/reports/summary';
+  static const searchQuick = '/api/search/quick';
   static const reportsByClassification = '/api/reports/by-classification';
   static const reportsCapturedOverTime = '/api/reports/captured-over-time';
   static const reportsCaptureBySource = '/api/reports/capture-by-source';
@@ -169,6 +172,10 @@ class Endpoints {
   static const captureBatchesExportCsv = '/api/capture-batches/export.csv';
   static const captureBatchesUpload = '/api/capture-batches/upload';
   static String captureBatchById(String id) => '/api/capture-batches/$id';
+  static const captureItems = '/api/capture-batches/items';
+  static String captureConnectorRun(String id) => '/api/capture-batches/connectors/$id/run';
+  static const watchedFolderFiles = '/api/capture-batches/watched-folder/files';
+  static String watchedFolderFile(String area, String name) => '/api/capture-batches/watched-folder/files/$area/${Uri.encodeComponent(name)}';
 
   // departments.routes.js
   static const departments = '/api/departments';
@@ -179,6 +186,8 @@ class Endpoints {
   static String settingByKey(String key) => '/api/settings/$key';
   static const settingsMyPreferences = '/api/settings/me/preferences';
   static const settingsTheme = '/api/settings/theme';
+  static const settingsScanning = '/api/settings/scanning';
+  static const settingsDeploymentAccess = '/api/settings/deployment-access';
 
   // backup.routes.js
   static const backups = '/api/backup';

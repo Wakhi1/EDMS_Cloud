@@ -5,7 +5,9 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../../features/notifications/presentation/notifications_panel.dart';
 import '../../features/notifications/providers/notifications_providers.dart';
+import '../../features/search/presentation/global_search.dart';
 import '../auth/auth_providers.dart';
+import '../auth/deployment_access_provider.dart';
 import '../auth/module_access.dart';
 import '../branding/branding_provider.dart';
 import '../models/company_branding.dart';
@@ -36,7 +38,9 @@ class ResponsiveScaffold extends ConsumerWidget {
     final currentPath = GoRouterState.of(context).matchedLocation;
     final tokens = context.tokens;
 
-    return Scaffold(
+    return GlobalSearchShortcut(
+      wide: isDesktop,
+      child: Scaffold(
       appBar: _TopAppBar(showHamburger: !isDesktop, showSearch: isDesktop, currentPath: currentPath),
       drawer: isDesktop ? null : Drawer(child: _NavDrawerContent(currentPath: currentPath)),
       endDrawer: const NotificationsPanel(),
@@ -55,6 +59,7 @@ class ResponsiveScaffold extends ConsumerWidget {
         ],
       ),
       bottomNavigationBar: isMobile ? _BottomNav(currentPath: currentPath) : null,
+      ),
     );
   }
 }
@@ -70,9 +75,14 @@ class ResponsiveScaffold extends ConsumerWidget {
 /// arrived).
 final _kTopLevelPaths = kNavGroups.expand((g) => g.items).map((i) => i.path).toSet();
 
+/// Screens that manage deployment-wide state (backend: requireHomeCompany).
+const _kDeploymentPaths = {'/integrations', '/backup'};
+
 String? _backTargetFor(String matchedLocation) {
   if (_kTopLevelPaths.contains(matchedLocation)) return null;
-  if (matchedLocation.startsWith('/viewer/')) return RoutePaths.repository;
+  // The document viewer has its own breadcrumb back to the Repository; a
+  // back arrow in the app bar there replaced the menu and read as an error.
+  if (matchedLocation.startsWith('/viewer/')) return null;
   if (matchedLocation.startsWith('/versions')) return RoutePaths.repository;
   if (matchedLocation.startsWith('/permissions/')) return RoutePaths.permissions;
   return null;
@@ -92,7 +102,6 @@ class _TopAppBar extends ConsumerWidget implements PreferredSizeWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final user = ref.watch(currentUserProvider);
     final themeMode = ref.watch(themeModeProvider);
-    final searchController = TextEditingController();
     final unreadCount = ref.watch(notificationsListProvider).valueOrNull?.where((n) => !n.isRead).length ?? 0;
     final backTarget = _backTargetFor(currentPath);
     final branding = ref.watch(companyBrandingProvider).valueOrNull ?? CompanyBranding.fallback;
@@ -115,44 +124,29 @@ class _TopAppBar extends ConsumerWidget implements PreferredSizeWidget {
       title: Row(
         children: [
           Text(branding.shortLabel, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+          // A stateful field (its text survives app-bar rebuilds, e.g. when
+          // a notification arrives) with live suggestions; see global_search.dart.
           if (showSearch)
             Expanded(
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 440),
-                  child: SizedBox(
-                    height: 36,
-                    child: TextField(
-                      controller: searchController,
-                      style: const TextStyle(fontSize: 12.5),
-                      textAlignVertical: TextAlignVertical.center,
-                      decoration: InputDecoration(
-                        isDense: true,
-                        filled: true,
-                        fillColor: tokens.surf2,
-                        contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                        hintText: 'Search records, members, claim numbers…',
-                        hintStyle: TextStyle(fontSize: 12.5, color: tokens.ink3),
-                        prefixIcon: Icon(PhosphorIconsRegular.magnifyingGlass, size: 15, color: tokens.ink3),
-                        prefixIconConstraints: const BoxConstraints(minWidth: 34),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.zero,
-                          borderSide: BorderSide(color: tokens.line),
-                        ),
-                        focusedBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.zero,
-                          borderSide: BorderSide(color: tokens.accD),
-                        ),
-                      ),
-                      onSubmitted: (q) => context.go('${RoutePaths.search}?q=${Uri.encodeQueryComponent(q)}'),
-                    ),
-                  ),
+                  constraints: const BoxConstraints(maxWidth: 520),
+                  child: const GlobalSearchField(),
                 ),
               ),
-            ),
+            )
+          else
+            const Spacer(),
         ],
       ),
       actions: [
+        if (!showSearch)
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(PhosphorIconsRegular.magnifyingGlass, size: 19),
+            tooltip: 'Search',
+            onPressed: () => GlobalSearchDialog.show(context),
+          ),
         Builder(
           builder: (context) => IconButton(
             visualDensity: VisualDensity.compact,
@@ -298,6 +292,9 @@ class _NavGroupSection extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final role = ref.watch(currentUserProvider)?.role;
     final unreadCount = ref.watch(notificationsListProvider).valueOrNull?.where((n) => !n.isRead).length ?? 0;
+    final access = ref.watch(deploymentAccessProvider).valueOrNull;
+    // Unknown until loaded — don't flash a lock on the home company's admins.
+    final isHomeCompany = access?.homeCompany ?? true;
 
     return Padding(
       padding: const EdgeInsets.only(top: 8),
@@ -315,7 +312,9 @@ class _NavGroupSection extends ConsumerWidget {
             _NavTile(
               item: item,
               selected: currentPath == item.path,
-              maybeLocked: item.moduleKey != null && role != null && !(kModuleAllowedRoles[item.moduleKey]?.contains(role) ?? true),
+              maybeLocked: (item.moduleKey != null && role != null && !(kModuleAllowedRoles[item.moduleKey]?.contains(role) ?? true)) ||
+                  // Deployment-wide screens: only the organisation that runs the deployment.
+                  (_kDeploymentPaths.contains(item.path) && !isHomeCompany),
               trailingCount: item.path == RoutePaths.notifications ? unreadCount : 0,
             ),
         ],

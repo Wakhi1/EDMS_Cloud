@@ -696,12 +696,14 @@ CREATE TABLE `api_keys` (
   `key_prefix`    VARCHAR(12) NOT NULL,   -- shown alongside `name` so an admin can tell keys apart without the raw value
   `key_hash`      CHAR(64) NOT NULL,      -- sha256(raw key), hex
   `scope`         VARCHAR(50) NOT NULL DEFAULT 'capture_upload',
+  `default_folder_id` INT UNSIGNED NULL,  -- Repository folder this agent's uploads are filed into (NULL = the Watched Folder connector's destination)
   `created_by`    INT UNSIGNED NOT NULL,
   `last_used_at`  DATETIME NULL,
   `revoked_at`    DATETIME NULL,
   `created_at`    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   UNIQUE KEY `uq_api_key_hash` (`key_hash`),
   CONSTRAINT `fk_apikey_creator` FOREIGN KEY (`created_by`) REFERENCES `users`(`id`),
+  CONSTRAINT `fk_apikey_folder` FOREIGN KEY (`default_folder_id`) REFERENCES `folders`(`id`) ON DELETE SET NULL,
   INDEX `ix_apikey_company` (`company_id`)
 ) ENGINE=InnoDB;
 
@@ -924,11 +926,14 @@ INSERT INTO `integrations` (`id`, `company_id`, `name`, `description`, `endpoint
 ('ad', 1, 'Active Directory', 'Single sign-on & group membership', 'ldaps://dc01.pspf.local:636', 'disconnected',
  '{"url": "ldaps://dc01.pspf.local:636", "bindDN": "", "searchBase": "dc=pspf,dc=local", "searchFilter": "(&(objectClass=user)(mail={{email}}))", "tlsRejectUnauthorized": true, "enabled": false}');
 
--- SMS (Vonage): config_json holds only the non-secret sender id; the API
--- key/secret live in .env as VONAGE_API_KEY/VONAGE_API_SECRET, never in
--- this table (same convention as AD_BIND_PASSWORD above).
+-- SMS: config_json.provider picks the gateway — 'vonage' or 'httpsms'
+-- (services/sms.service.js). For Vonage only the non-secret sender id is
+-- stored here; its key/secret live in .env as VONAGE_API_KEY/VONAGE_API_SECRET.
+-- For httpSMS, httpsmsApiKey (admin-editable, like the SMTP password) and
+-- httpsmsFrom (the sending phone's number) are stored here, with
+-- HTTPSMS_API_KEY/HTTPSMS_FROM in .env as fallbacks.
 INSERT INTO `integrations` (`id`, `company_id`, `name`, `description`, `endpoint`, `status`, `config_json`) VALUES
-('sms', 1, 'SMS Gateway (Vonage)', 'MFA one-time codes and alert delivery', 'rest.nexmo.com', 'disconnected',
+('sms', 1, 'SMS Gateway', 'MFA one-time codes and alert delivery', 'rest.nexmo.com', 'disconnected',
  '{"provider": "vonage", "from": "PSPFEDMS", "enabled": true}');
 
 -- Automated Capture & Scan intake connectors. `config_json` holds
@@ -967,7 +972,10 @@ INSERT INTO `system_settings` (`setting_key`, `company_id`, `setting_value`, `de
 ('storage_capacity_bytes_azure_blob', 1, '0', 'Provisioned capacity in bytes of the Azure Blob storage location, shown on the Dashboard (0 = not set)'),
 ('storage_capacity_bytes_gcp_storage', 1, '0', 'Provisioned capacity in bytes of the Google Cloud Storage location, shown on the Dashboard (0 = not set)'),
 ('license_key', 1, NULL, 'The license key this deployment was activated with — verified live against Docsecure''s licensing platform on every check'),
-('embed_approval_signatures', 1, 'false', 'When a signature-required approval step is approved, stamp the signature directly onto the document (as a new version), not just the approval record');
+('embed_approval_signatures', 1, 'false', 'When a signature-required approval step is approved, stamp the signature directly onto the document (as a new version), not just the approval record'),
+('ocr_engine', 1, 'builtin', 'Default OCR engine: builtin (Tesseract on the server) or naps2 (NAPS2 OCR at scan time, and on the server when NAPS2 is installed there)'),
+('ocr_language', 1, 'eng', 'OCR language code(s), e.g. eng or eng+por'),
+('scan_bridge_url', 1, 'http://127.0.0.1:7820', 'Address of the NAPS2 scan bridge on each scanning PC (see /local-agent)');
 
 -- Role x module permission matrix. `module` = dashboard, repository, capture,
 -- search, versions, viewer, permissions, security, users, departments,

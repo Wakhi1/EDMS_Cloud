@@ -10,6 +10,7 @@ import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/auth/auth_state.dart';
+import '../../../core/auth/deployment_access_provider.dart';
 import '../../../core/branding/branding_provider.dart';
 import '../../../core/models/company_branding.dart';
 import '../../../core/models/document_type_row.dart';
@@ -32,6 +33,7 @@ import '../providers/watermark_template_providers.dart';
 import 'widgets/add_index_dialog.dart';
 import 'widgets/add_watermark_template_dialog.dart';
 import 'widgets/generate_indexes_dialog.dart';
+import 'widgets/ocr_scanning_settings_tab.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -50,9 +52,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     (Icons.draw_outlined, 'My signature', 'Used when approving with a signature'),
     (Icons.tag, 'Record numbers', 'Numbers uploads are filed under'),
     (Icons.water_drop_outlined, 'Watermarks', 'Text stamped on downloads'),
+    (Icons.document_scanner_outlined, 'OCR & scanning', 'Default OCR engine and the NAPS2 scanner bridge'),
   ];
 
-  static const _pages = <Widget>[_SystemSettingsTab(), _ProfileTab(), _AppearanceTab(), _SignatureTab(), _IndexingTab(), _WatermarksTab()];
+  static const _pages = <Widget>[
+    _SystemSettingsTab(),
+    _ProfileTab(),
+    _AppearanceTab(),
+    _SignatureTab(),
+    _IndexingTab(),
+    _WatermarksTab(),
+    OcrScanningSettingsTab(),
+  ];
 
   @override
   Widget build(BuildContext context) {
@@ -152,8 +163,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
 /// Access Denied just for opening Settings.
 const _kSystemSettingsRoles = {'System Administrator', 'Records Manager'};
 
-/// Settings that are managed by the system and never shown for editing.
-const _kHiddenSettings = {'audit_chain_anchor_hash', 'license_key'};
+/// Settings never shown in this generic list: managed by the system, or
+/// edited in their own section (OCR & scanning).
+const _kHiddenSettings = {'audit_chain_anchor_hash', 'license_key', 'ocr_engine', 'ocr_language', 'scan_bridge_url'};
 
 /// Readable name for a setting key: "storage_capacity_bytes_aws_s3" → "Storage capacity bytes aws s3".
 String _settingLabel(String key) {
@@ -219,6 +231,21 @@ class _SystemSettingsTab extends ConsumerWidget {
           'Your role does not have access to System Settings.\nPermitted roles: ${_kSystemSettingsRoles.join(', ')}.',
           textAlign: TextAlign.center,
           style: TextStyle(color: tokens.ink2),
+        ),
+      );
+    }
+
+    final access = ref.watch(deploymentAccessProvider).valueOrNull;
+    if (access != null && !access.homeCompany) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'System settings apply to the whole deployment, so they are managed by the organisation that runs it.\n'
+            'Your organisation\'s records, users, roles and folders are managed from their own screens.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: tokens.ink2, height: 1.4),
+          ),
         ),
       );
     }
@@ -442,7 +469,8 @@ class _AppearanceTab extends ConsumerWidget {
                 dense: true,
                 contentPadding: EdgeInsets.zero,
               ),
-            if (role == 'System Administrator') ...[const SizedBox(height: 28), const _BrandColorsSection()],
+            // Brand colours belong to the deployment's license, so only its own organisation's admins set them.
+            if (role == 'System Administrator' && ref.watch(canManageDeploymentProvider)) ...[const SizedBox(height: 28), const _BrandColorsSection()],
           ],
         ),
       ),
@@ -1158,8 +1186,11 @@ class _WatermarksTab extends ConsumerWidget {
                           ),
                         ),
                         if (!isActive) ...[
-                          OutlinedButton(onPressed: () => _setActive(context, ref, row), child: const Text('Set active')),
-                          const SizedBox(width: 8),
+                          // The active watermark is one setting for the whole deployment.
+                          if (ref.watch(canManageDeploymentProvider)) ...[
+                            OutlinedButton(onPressed: () => _setActive(context, ref, row), child: const Text('Set active')),
+                            const SizedBox(width: 8),
+                          ],
                           OutlinedButton(onPressed: () => _delete(context, ref, row), child: const Text('Delete')),
                         ],
                       ],

@@ -15,9 +15,9 @@ const { toCsv, toXlsxBuffer, toPdfBuffer } = require('../utils/exportTable');
 
 const AUDIT_EXPORT_HEADERS = ['id', 'created_at', 'user_name', 'action', 'record_type', 'record_id', 'detail', 'ip_address'];
 
-async function fetchAuditExportRows(query) {
+async function fetchAuditExportRows(query, companyId) {
   const limit = await getSettingInt('bulk_export_limit', 500);
-  const { where, params } = buildAuditFilters(query);
+  const { where, params } = buildAuditFilters(query, companyId);
   const [rows] = await pool.query(
     `SELECT a.id, a.created_at, u.full_name AS user_name, a.action, a.record_type, a.record_id, a.detail, a.ip_address
      FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
@@ -36,9 +36,10 @@ router.use(requireModuleAccess('audit'));
  * what the on-screen filters actually show — previously export.csv ignored
  * every filter and always dumped the same unfiltered top-N rows.
  */
-function buildAuditFilters({ action, recordType, q, from, to }) {
-  const clauses = [];
-  const params = [];
+function buildAuditFilters({ action, recordType, q, from, to }, companyId) {
+  // Always the caller's own company's trail, whatever the filters.
+  const clauses = ['a.company_id = ?'];
+  const params = [companyId];
   if (action && action !== 'All actions') { clauses.push('a.action = ?'); params.push(action); }
   if (recordType) { clauses.push('a.record_type = ?'); params.push(recordType); }
   if (q) { clauses.push('(u.full_name LIKE ? OR a.record_id LIKE ? OR a.detail LIKE ? OR a.ip_address LIKE ?)'); params.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`); }
@@ -49,7 +50,7 @@ function buildAuditFilters({ action, recordType, q, from, to }) {
 
 /** GET /api/audit?action=&recordType=&q=&from=&to= */
 router.get('/', asyncHandler(async (req, res) => {
-  const { where, params } = buildAuditFilters(req.query);
+  const { where, params } = buildAuditFilters(req.query, req.user.companyId);
   const [rows] = await pool.query(
     `SELECT a.id, a.created_at, u.full_name AS user_name, a.action, a.record_type, a.record_id, a.detail, a.ip_address
      FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
@@ -62,7 +63,8 @@ router.get('/', asyncHandler(async (req, res) => {
 /** GET /api/audit/record-types — distinct record_type values seen so far, for the filter dropdown. */
 router.get('/record-types', asyncHandler(async (req, res) => {
   const [rows] = await pool.query(
-    `SELECT DISTINCT record_type FROM audit_log WHERE record_type IS NOT NULL ORDER BY record_type`
+    `SELECT DISTINCT record_type FROM audit_log WHERE company_id = ? AND record_type IS NOT NULL ORDER BY record_type`,
+    [req.user.companyId]
   );
   return ok(res, rows.map((r) => r.record_type));
 }));
@@ -74,7 +76,7 @@ router.get('/record-types', asyncHandler(async (req, res) => {
  * was showing on screen).
  */
 router.get('/export.csv', asyncHandler(async (req, res) => {
-  const rows = await fetchAuditExportRows(req.query);
+  const rows = await fetchAuditExportRows(req.query, req.user.companyId);
   const csv = toCsv(AUDIT_EXPORT_HEADERS, rows);
 
   await logAudit({ userId: req.user.id, action: 'Download', recordType: 'audit_log', recordId: 'export', detail: `${rows.length} rows`, ip: req.ip });
@@ -86,7 +88,7 @@ router.get('/export.csv', asyncHandler(async (req, res) => {
 
 /** GET /api/audit/export.xlsx — same filters/limit as export.csv, one worksheet. */
 router.get('/export.xlsx', asyncHandler(async (req, res) => {
-  const rows = await fetchAuditExportRows(req.query);
+  const rows = await fetchAuditExportRows(req.query, req.user.companyId);
   const buffer = toXlsxBuffer([{ name: 'Audit log', headers: AUDIT_EXPORT_HEADERS, rows }]);
 
   await logAudit({ userId: req.user.id, action: 'Download', recordType: 'audit_log', recordId: 'export', detail: `${rows.length} rows (xlsx)`, ip: req.ip });
@@ -98,7 +100,7 @@ router.get('/export.xlsx', asyncHandler(async (req, res) => {
 
 /** GET /api/audit/export.pdf — same filters/limit as export.csv, one printable table. */
 router.get('/export.pdf', asyncHandler(async (req, res) => {
-  const rows = await fetchAuditExportRows(req.query);
+  const rows = await fetchAuditExportRows(req.query, req.user.companyId);
   const buffer = await toPdfBuffer('Audit Trail Export', [{ title: 'Audit log', headers: AUDIT_EXPORT_HEADERS, rows }]);
 
   await logAudit({ userId: req.user.id, action: 'Download', recordType: 'audit_log', recordId: 'export', detail: `${rows.length} rows (pdf)`, ip: req.ip });

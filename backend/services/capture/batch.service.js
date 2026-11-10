@@ -59,13 +59,12 @@ async function processFile(batchId, { buffer, fileName, mimeType, defaultFolderI
     if (overrideDocumentTypeId) {
       documentTypeId = overrideDocumentTypeId;
     } else {
-      // Text-layer extraction (PDF/DOCX/XLSX/plain text) is cheap; image OCR
-      // is not, so scans are classified from their file name alone.
-      if (!String(mimeType || '').startsWith('image/')) {
-        text = (await extractText(buffer, mimeType, fileName).catch(() => ({ text: null }))).text;
-      }
+      // Text-layer extraction (PDF/DOCX/XLSX/plain text) is cheap; OCR is
+      // not, so scans (images, image-only PDFs) are classified from their
+      // file name alone — registerDocument OCRs them once, below.
+      text = (await extractText(buffer, mimeType, fileName, { ocr: false }).catch(() => ({ text: null }))).text;
       const suggested = await suggestDocumentType({ text, fileName, companyId });
-      documentTypeId = suggested ? suggested.id : await resolveDocumentTypeId(null);
+      documentTypeId = suggested ? suggested.id : await resolveDocumentTypeId(null, companyId);
     }
     if (!documentTypeId) throw new Error('No document types configured — cannot auto-classify batch intake');
     if (!defaultFolderId) throw new Error('No default folder configured for this batch/connector');
@@ -78,7 +77,7 @@ async function processFile(batchId, { buffer, fileName, mimeType, defaultFolderI
     try {
       claimedIndex = await claimNextAvailable({ documentTypeId, companyId });
     } catch (err) {
-      const fallbackTypeId = await resolveDocumentTypeId(null);
+      const fallbackTypeId = await resolveDocumentTypeId(null, companyId);
       if (overrideDocumentTypeId || !(err instanceof NoAvailableIndexError) || !fallbackTypeId || fallbackTypeId === documentTypeId) throw err;
       documentTypeId = fallbackTypeId;
       claimedIndex = await claimNextAvailable({ documentTypeId, companyId });
@@ -173,14 +172,18 @@ async function runBatch({ source, files, defaultFolderId, documentTypeId, create
   // before creating the batch row, so a bad id never leaves behind an
   // orphan "running" batch with nothing captured.
   if (documentTypeId) {
-    const [[type]] = await pool.query('SELECT id FROM document_types WHERE id = ?', [documentTypeId]);
+    const [[type]] = await pool.query(
+      'SELECT dt.id FROM document_types dt JOIN users u ON u.company_id = dt.company_id WHERE dt.id = ? AND u.id = ?',
+      [documentTypeId, effectiveCreatedBy]
+    );
     if (!type) throw new Error('Invalid document type');
   }
 
   const batch = await createBatch({ source, createdBy: effectiveCreatedBy });
+  const items = [];
   for (const file of files) {
     // eslint-disable-next-line no-await-in-loop
-    await processFile(batch.id, {
+    const outcome = await processFile(batch.id, {
       ...file,
       defaultFolderId: effectiveFolderId,
       createdBy: effectiveCreatedBy,
@@ -188,13 +191,16 @@ async function runBatch({ source, files, defaultFolderId, documentTypeId, create
       ip,
       overrideDocumentTypeId: documentTypeId,
     });
+    items.push({ fileName: file.fileName, storedName: file.storedName, ...outcome });
   }
   const summary = await completeBatch(batch.id);
   await logAudit({
     userId: effectiveCreatedBy, action: 'Capture', recordType: 'capture_batch', recordId: batch.id,
     detail: `${source}: ${summary.succeeded}/${summary.total} captured`, ip,
   });
-  return { batchId: batch.id, batchNo: batch.batchNo, ...summary };
+  // Per-file outcomes, so a connector can act on failures (the watched
+  // folder moves them to failed/). Not part of the API response shape.
+  return { batchId: batch.id, batchNo: batch.batchNo, ...summary, items };
 }
 
 module.exports = { createBatch, processFile, completeBatch, runBatch };

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../../core/models/folder_row.dart';
 import '../../../core/models/integration_row.dart';
+import 'destination_folder_field.dart';
 
 /// What the editor returns: the fields PUT /api/integrations/:id accepts.
 typedef IntegrationEdit = ({String name, String description, String status, String endpoint, Map<String, dynamic>? configJson});
@@ -67,10 +68,14 @@ class _EditIntegrationDialogState extends State<EditIntegrationDialog> {
   late final _adSearchFilterController = TextEditingController(text: '${_config['searchFilter'] ?? ''}');
   late bool _adTlsRejectUnauthorized = _config['tlsRejectUnauthorized'] != false;
 
-  // SMS (Vonage) config fields — only used/shown for the 'sms' integration.
-  // The API key/secret are deliberately not editable here, same
-  // env-var-not-DB convention as the AD bind password above.
+  // SMS config fields — only used/shown for the 'sms' integration. Provider
+  // is 'vonage' or 'httpsms' (backend/services/sms.service.js). Vonage's API
+  // key/secret stay env-only, same convention as the AD bind password above;
+  // httpSMS's API key is editable here, blank-keeps-current like SMTP's password.
+  late String _smsProvider = _config['provider'] == 'httpsms' ? 'httpsms' : 'vonage';
   late final _smsFromController = TextEditingController(text: '${_config['from'] ?? ''}');
+  late final _httpsmsFromController = TextEditingController(text: '${_config['httpsmsFrom'] ?? ''}');
+  final _httpsmsApiKeyController = TextEditingController();
 
   // SMTP config fields — only used/shown for the 'smtp' integration. Reuses
   // _hostController/_portController/_userController/_passwordController
@@ -140,6 +145,8 @@ class _EditIntegrationDialogState extends State<EditIntegrationDialog> {
     _adSearchBaseController.dispose();
     _adSearchFilterController.dispose();
     _smsFromController.dispose();
+    _httpsmsFromController.dispose();
+    _httpsmsApiKeyController.dispose();
     _smtpFromController.dispose();
     _awsRegionController.dispose();
     _awsAccessKeyIdController.dispose();
@@ -169,7 +176,16 @@ class _EditIntegrationDialogState extends State<EditIntegrationDialog> {
   }
 
   Map<String, dynamic> _buildSmsConfigJson() {
-    return {'provider': 'vonage', 'from': _smsFromController.text.trim().isEmpty ? 'PSPFEDMS' : _smsFromController.text.trim(), 'enabled': _enabled};
+    return {
+      'provider': _smsProvider,
+      // Both providers' settings are kept, so switching back and forth loses nothing.
+      'from': _smsFromController.text.trim().isEmpty ? 'PSPFEDMS' : _smsFromController.text.trim(),
+      'httpsmsFrom': _httpsmsFromController.text.replaceAll(RegExp(r'[\s()-]'), ''),
+      // Blank means "leave the currently-saved key alone" — the backend
+      // merges in the existing value when this key is omitted.
+      if (_httpsmsApiKeyController.text.trim().isNotEmpty) 'httpsmsApiKey': _httpsmsApiKeyController.text.trim(),
+      'enabled': _enabled,
+    };
   }
 
   Map<String, dynamic> _buildSmtpConfigJson() {
@@ -376,7 +392,10 @@ class _EditIntegrationDialogState extends State<EditIntegrationDialog> {
           if (widget.integration.id == 'watched_folder')
             TextField(
               controller: _pathController,
-              decoration: const InputDecoration(labelText: 'Subfolder (blank = root intake directory)'),
+              decoration: const InputDecoration(
+                labelText: 'Pick up files from (subfolder of the server\'s intake directory)',
+                hintText: 'Blank = the intake directory itself',
+              ),
             ),
           if (widget.integration.id == 'ftp')
             TextField(
@@ -395,17 +414,9 @@ class _EditIntegrationDialogState extends State<EditIntegrationDialog> {
             decoration: InputDecoration(labelText: widget.integration.id == 'watched_folder' ? 'Poll interval (seconds)' : 'Poll interval (minutes)'),
           ),
           const SizedBox(height: 12),
-          DropdownButtonFormField<int?>(
-            initialValue: widget.folders.any((f) => f.id == _defaultFolderId) ? _defaultFolderId : null,
-            isExpanded: true,
-            decoration: const InputDecoration(labelText: 'Destination folder in the Repository', helperText: 'Captured files are filed here'),
-            items: [
-              for (final f in [...widget.folders]..sort((a, b) => a.path.compareTo(b.path)))
-                DropdownMenuItem<int?>(
-                  value: f.id,
-                  child: Text(f.path, overflow: TextOverflow.ellipsis),
-                ),
-            ],
+          DestinationFolderField(
+            folders: widget.folders,
+            value: _defaultFolderId,
             onChanged: (v) => setState(() => _defaultFolderId = v),
           ),
           if (widget.integration.id == 'ftp') ...[
@@ -485,13 +496,46 @@ class _EditIntegrationDialogState extends State<EditIntegrationDialog> {
           const Divider(height: 28),
           Text('Connection', style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 10),
-          TextField(
-            controller: _smsFromController,
-            decoration: const InputDecoration(labelText: 'Sender ID (shown to recipients as "from")'),
+          DropdownButtonFormField<String>(
+            initialValue: _smsProvider,
+            isExpanded: true,
+            decoration: const InputDecoration(labelText: 'Provider'),
+            items: const [
+              DropdownMenuItem(value: 'vonage', child: Text('Vonage')),
+              DropdownMenuItem(value: 'httpsms', child: Text('httpSMS (sends from your own Android phone)')),
+            ],
+            onChanged: (v) => setState(() => _smsProvider = v ?? _smsProvider),
           ),
           const SizedBox(height: 12),
+          if (_smsProvider == 'vonage') ...[
+            TextField(
+              controller: _smsFromController,
+              decoration: const InputDecoration(labelText: 'Sender ID (shown to recipients as "from")'),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'API key/secret are set via the backend .env file (VONAGE_API_KEY / VONAGE_API_SECRET), not here.',
+              style: TextStyle(fontSize: 11.5),
+            ),
+          ] else ...[
+            TextField(
+              controller: _httpsmsApiKeyController,
+              obscureText: true,
+              decoration: const InputDecoration(labelText: 'httpSMS API key', hintText: 'Leave blank to keep the current key'),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _httpsmsFromController,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'Sending phone number',
+                hintText: '+26876123456',
+                helperText: 'The phone running the httpSMS app — messages are sent from its SIM',
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
           const Text(
-            'API key/secret are set via the backend .env file (VONAGE_API_KEY / VONAGE_API_SECRET), not here. '
             'Only users with a valid phone number in international format (e.g. +268...) are offered SMS as an MFA method.',
             style: TextStyle(fontSize: 11.5),
           ),

@@ -15,6 +15,7 @@ import '../../../core/widgets/status_chip.dart';
 import '../../repository/providers/repository_providers.dart';
 import '../providers/integrations_providers.dart';
 import 'create_integration_dialog.dart';
+import 'destination_folder_field.dart';
 import 'edit_integration_dialog.dart';
 import 'integration_guides.dart';
 import 'storage_explorer.dart';
@@ -559,27 +560,47 @@ class _ApiKeysCardState extends ConsumerState<_ApiKeysCard> {
   bool _creating = false;
 
   Future<void> _generate() async {
+    final folders = ref.read(foldersProvider).valueOrNull ?? const [];
     final nameController = TextEditingController();
+    int? folderId;
     final name = await showDialog<String>(
       context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Generate agent API key'),
-        content: TextField(
-          controller: nameController,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Name (e.g. "Records office PC")'),
+      builder: (_) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Generate agent API key'),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: nameController,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Name (e.g. "Records office PC")'),
+                ),
+                const SizedBox(height: 12),
+                DestinationFolderField(
+                  folders: folders,
+                  value: folderId,
+                  label: 'Destination folder for this agent\'s files',
+                  emptyLabel: 'Uses the Watched Folder integration\'s destination',
+                  onChanged: (v) => setDialogState(() => folderId = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.of(context).pop(nameController.text.trim()), child: const Text('Generate')),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-          ElevatedButton(onPressed: () => Navigator.of(context).pop(nameController.text.trim()), child: const Text('Generate')),
-        ],
       ),
     );
     if (name == null || name.isEmpty) return;
 
     setState(() => _creating = true);
     try {
-      final rawKey = await ref.read(apiKeysApiProvider).create(name);
+      final rawKey = await ref.read(apiKeysApiProvider).create(name, folderId: folderId);
       ref.invalidate(apiKeysListProvider);
       if (mounted) await _showRawKey(rawKey);
     } on ApiException catch (e) {
@@ -616,6 +637,41 @@ class _ApiKeysCardState extends ConsumerState<_ApiKeysCard> {
     );
   }
 
+  Future<void> _changeDestination(ApiKeyRow key) async {
+    final folders = ref.read(foldersProvider).valueOrNull ?? const [];
+    int? folderId = key.defaultFolderId;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('Destination for "${key.name}"'),
+          content: SizedBox(
+            width: 420,
+            child: DestinationFolderField(
+              folders: folders,
+              value: folderId,
+              label: 'Destination folder for this agent\'s files',
+              emptyLabel: 'Uses the Watched Folder integration\'s destination',
+              onChanged: (v) => setDialogState(() => folderId = v),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+
+    try {
+      await ref.read(apiKeysApiProvider).setDestination(key.id, folderId);
+      ref.invalidate(apiKeysListProvider);
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   Future<void> _revoke(ApiKeyRow key) async {
     final confirmed = await ConfirmDialog.show(
       context,
@@ -638,6 +694,8 @@ class _ApiKeysCardState extends ConsumerState<_ApiKeysCard> {
   Widget build(BuildContext context) {
     final tokens = context.tokens;
     final keysAsync = ref.watch(apiKeysListProvider);
+    // Keeps the folder list loaded for the destination pickers above.
+    ref.watch(foldersProvider);
 
     return Container(
       decoration: BoxDecoration(
@@ -657,7 +715,7 @@ class _ApiKeysCardState extends ConsumerState<_ApiKeysCard> {
           const SizedBox(height: 4),
           Text(
             'A folder on someone\'s own PC can feed this deployment without the server needing filesystem access to it. '
-            'Generate a key here, then set it in the local agent\'s config — see /local-agent in the project for the script and setup steps.',
+            'Generate a key here (choosing where its files are filed), then set it in the local agent\'s config — see /local-agent in the project for the script and setup steps.',
             style: TextStyle(fontSize: 12, color: tokens.ink2),
           ),
           const SizedBox(height: 12),
@@ -682,6 +740,10 @@ class _ApiKeysCardState extends ConsumerState<_ApiKeysCard> {
                               children: [
                                 Text('${k.name} · ${k.keyPrefix}…', style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
                                 Text(
+                                  k.defaultFolderPath != null ? 'Files go to: ${k.defaultFolderPath}' : 'Files go to: the Watched Folder destination',
+                                  style: TextStyle(fontSize: 11, color: tokens.ink2),
+                                ),
+                                Text(
                                   k.revokedAt != null
                                       ? 'Revoked'
                                       : k.lastUsedAt != null
@@ -692,6 +754,13 @@ class _ApiKeysCardState extends ConsumerState<_ApiKeysCard> {
                               ],
                             ),
                           ),
+                          if (k.revokedAt == null) ...[
+                            TextButton(
+                              onPressed: () => _changeDestination(k),
+                              child: const Text('Destination', style: TextStyle(fontSize: 11.5)),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
                           if (k.revokedAt == null)
                             OutlinedButton(
                               onPressed: () => _revoke(k),

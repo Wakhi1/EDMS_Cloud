@@ -26,6 +26,7 @@ const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middleware/auth.middleware');
 const { getSetting, getSettingInt } = require('../services/settings.service');
 const aclService = require('../services/acl.service');
+const { buildInsights } = require('../services/insights.service');
 
 const router = express.Router();
 router.use(authenticate);
@@ -172,6 +173,14 @@ async function storageSection(user) {
     locations,
   };
 }
+
+/**
+ * GET /api/dashboard/insights — KPIs with trend, needs-attention queue,
+ * activity, workflow performance, governance health, my work and team
+ * activity, each section shaped by the caller's role and record access.
+ * See services/insights.service.js.
+ */
+router.get('/insights', asyncHandler(async (req, res) => ok(res, await buildInsights(req.user))));
 
 /** GET /api/dashboard/summary */
 router.get('/summary', asyncHandler(async (req, res) => {

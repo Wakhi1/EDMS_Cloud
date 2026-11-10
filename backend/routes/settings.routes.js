@@ -11,19 +11,56 @@ const { pool } = require('../config/db');
 const { ok, fail } = require('../utils/apiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middleware/auth.middleware');
-const { requireModuleAccess, allowRoles } = require('../middleware/rbac.middleware');
+const {
+  requireModuleAccess, allowRoles, isHomeCompany, isHomeCompanyAdmin, requireHomeCompanyAdmin,
+} = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
 const { getStoredLicenseKey, verifyLicenseKeyWithProvider } = require('../services/license.service');
 
 const { MIN_RETENTION_DAYS } = require('../services/audit/retention.scheduler');
+const { getSetting } = require('../services/settings.service');
+const { getOcrConfig, naps2ConsolePath, OCR_ENGINES, OCR_LANGUAGE_PATTERN } = require('../services/ocr.service');
+
+const DEFAULT_SCAN_BRIDGE_URL = 'http://127.0.0.1:7820';
 
 const router = express.Router();
 router.use(authenticate);
 
-/** GET /api/settings */
+/**
+ * GET /api/settings — system settings are deployment-wide, so only the
+ * home company sees them; any other company gets an empty list (not a
+ * 403, which would bounce them off the whole Settings screen).
+ */
 router.get('/', requireModuleAccess('settings'), asyncHandler(async (req, res) => {
+  if (!isHomeCompany(req.user)) return ok(res, []);
   const [rows] = await pool.query('SELECT * FROM system_settings ORDER BY setting_key');
   return ok(res, rows);
+}));
+
+/**
+ * GET /api/settings/deployment-access — whether the caller may manage
+ * deployment-wide things (system settings, integrations, backups, the
+ * active watermark), so screens can hide what would be refused.
+ */
+router.get('/deployment-access', asyncHandler(async (req, res) => ok(res, {
+  homeCompany: isHomeCompany(req.user),
+  canManage: isHomeCompanyAdmin(req.user),
+})));
+
+/**
+ * GET /api/settings/scanning — the OCR/scanning settings the in-app Scan
+ * dialog needs (engine, language, scan bridge address). Open to every
+ * signed-in user, unlike GET / above: anyone who can upload can scan, and
+ * none of these values are sensitive.
+ */
+router.get('/scanning', asyncHandler(async (req, res) => {
+  const [{ engine, language }, bridgeUrl] = await Promise.all([getOcrConfig(), getSetting('scan_bridge_url', DEFAULT_SCAN_BRIDGE_URL)]);
+  return ok(res, {
+    ocrEngine: engine,
+    ocrLanguage: language,
+    scanBridgeUrl: bridgeUrl || DEFAULT_SCAN_BRIDGE_URL,
+    serverNaps2Installed: Boolean(naps2ConsolePath()),
+  });
 }));
 
 /** GET /api/settings/me/preferences — per-user appearance/UX settings. Registered before PUT /:key (a wildcard route) so it isn't shadowed. */
@@ -66,6 +103,7 @@ router.put(
 router.put(
   '/theme',
   allowRoles('System Administrator'),
+  requireHomeCompanyAdmin,
   [
     body('primaryColor').optional({ checkFalsy: true }).matches(/^#[0-9a-fA-F]{6}$/),
     body('secondaryColor').optional({ checkFalsy: true }).matches(/^#[0-9a-fA-F]{6}$/),
@@ -106,6 +144,7 @@ router.put(
 router.put(
   '/:key',
   allowRoles('System Administrator'),
+  requireHomeCompanyAdmin,
   [body('value').exists()],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
@@ -119,6 +158,15 @@ router.put(
       if (!Number.isInteger(days) || days < 0 || (days > 0 && days < MIN_RETENTION_DAYS)) {
         return fail(res, `Keep audit entries forever (0) or for at least ${MIN_RETENTION_DAYS} days`, 422);
       }
+    }
+    if (req.params.key === 'ocr_engine' && !OCR_ENGINES.includes(req.body.value)) {
+      return fail(res, `OCR engine must be one of: ${OCR_ENGINES.join(', ')}`, 422);
+    }
+    if (req.params.key === 'ocr_language' && !OCR_LANGUAGE_PATTERN.test(String(req.body.value))) {
+      return fail(res, 'Enter OCR language codes like "eng" or "eng+por"', 422);
+    }
+    if (req.params.key === 'scan_bridge_url' && !/^https?:\/\/[^\s/]+(:\d+)?\/?$/.test(String(req.body.value))) {
+      return fail(res, 'Enter the scan bridge address like http://127.0.0.1:7820', 422);
     }
 
     await pool.query('UPDATE system_settings SET setting_value = ? WHERE setting_key = ?', [String(req.body.value), req.params.key]);

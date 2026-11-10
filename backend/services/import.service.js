@@ -18,6 +18,7 @@ const storageService = require('./storage/storage.service');
 const ocrService = require('./ocr.service');
 const { countPages } = require('./pageCount.service');
 const { findDuplicateByContentHash } = require('./document.service');
+const { firstForeignReference, unknownReferenceMessage } = require('../utils/companyScope');
 const { claimNextAvailable, releaseIndex, linkIndexToDocument, NoAvailableIndexError } = require('./recordIndex.service');
 const { suggestDocumentType, resolveDocumentTypeId } = require('./classification.service');
 
@@ -26,16 +27,20 @@ function isImportable(fileName) {
   return !fileName.startsWith('.') && !fileName.endsWith('.enc');
 }
 
-/** Which of `keys` are already registered as a document's storage object, keyed by object key. */
-async function registeredKeys(providerId, keys) {
+/**
+ * Which of `keys` are already registered as one of [companyId]'s documents'
+ * storage objects, keyed by object key. Company-scoped so another
+ * organisation's record numbers are never revealed.
+ */
+async function registeredKeys(providerId, keys, companyId) {
   if (!keys.length) return new Map();
   const [rows] = await pool.query(
     `SELECT dso.object_key, d.id AS documentId, d.record_no AS recordNo
      FROM document_storage_objects dso
      JOIN document_versions v ON v.storage_object_id = dso.id
      JOIN documents d ON d.id = v.document_id
-     WHERE dso.provider = ? AND dso.object_key IN (?)`,
-    [providerId, keys]
+     WHERE dso.provider = ? AND dso.object_key IN (?) AND d.company_id = ?`,
+    [providerId, keys, companyId]
   );
   return new Map(rows.map((r) => [r.object_key, { documentId: r.documentId, recordNo: r.recordNo }]));
 }
@@ -65,14 +70,14 @@ async function importFromStorage({
   const provider = storageService.providers[providerId];
   if (!provider) throw new Error(`"${providerId}" is not a known storage provider`);
 
-  if (documentTypeId) {
-    const [[docType]] = await pool.query('SELECT id FROM document_types WHERE id = ?', [documentTypeId]);
-    if (!docType) throw new Error('Unknown document type');
-  }
-
   const [[actingUser]] = await pool.query('SELECT company_id FROM users WHERE id = ?', [userId]);
   if (!actingUser) throw new Error(`importFromStorage: userId ${userId} does not resolve to a user`);
   const companyId = actingUser.company_id;
+
+  const foreign = await firstForeignReference(companyId, {
+    folders: folderId, document_types: documentTypeId, departments: departmentId, retention_classes: retentionClassId,
+  });
+  if (foreign) throw new Error(`${unknownReferenceMessage(foreign)} for this organisation`);
 
   const { files } = await provider.list(prefix);
   const imported = [];
@@ -80,7 +85,7 @@ async function importFromStorage({
 
   const keyFor = (fileName) => (prefix ? `${prefix.replace(/\/+$/, '')}/${fileName}` : fileName);
   const candidates = files.filter(isImportable);
-  const already = await registeredKeys(providerId, candidates.map(keyFor));
+  const already = await registeredKeys(providerId, candidates.map(keyFor), companyId);
 
   for (const fileName of candidates) {
     const objectKey = keyFor(fileName);
@@ -94,7 +99,7 @@ async function importFromStorage({
     const mimeType = guessMimeType(fileName);
 
     // eslint-disable-next-line no-await-in-loop
-    const existing = await findDuplicateByContentHash(contentHash);
+    const existing = await findDuplicateByContentHash(contentHash, companyId);
     if (existing) {
       skipped.push({ fileName, reason: `Matches existing record ${existing.recordNo} (${existing.title})` });
       continue; // eslint-disable-line no-continue
@@ -114,7 +119,7 @@ async function importFromStorage({
       // eslint-disable-next-line no-await-in-loop
       const suggested = await suggestDocumentType({ text: ocrResult.text, fileName, companyId });
       // eslint-disable-next-line no-await-in-loop
-      typeId = suggested ? suggested.id : await resolveDocumentTypeId(null);
+      typeId = suggested ? suggested.id : await resolveDocumentTypeId(null, companyId);
     }
     let claimedIndex;
     try {

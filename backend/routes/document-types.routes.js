@@ -20,7 +20,7 @@ router.use(authenticate);
 
 /** GET /api/document-types */
 router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res) => {
-  const [rows] = await pool.query('SELECT id, name, code FROM document_types ORDER BY name');
+  const [rows] = await pool.query('SELECT id, name, code FROM document_types WHERE company_id = ? ORDER BY name', [req.user.companyId]);
   return ok(res, rows);
 }));
 
@@ -34,7 +34,7 @@ router.post(
     if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
 
     const { name, code } = req.body;
-    const [existing] = await pool.query('SELECT id FROM document_types WHERE name = ? OR code = ?', [name, code]);
+    const [existing] = await pool.query('SELECT id FROM document_types WHERE company_id = ? AND (name = ? OR code = ?)', [req.user.companyId, name, code]);
     if (existing.length) return fail(res, 'A document type with this name or code already exists', 409);
 
     const [result] = await pool.query('INSERT INTO document_types (company_id, name, code) VALUES (?, ?, ?)', [req.user.companyId, name, code.toUpperCase()]);
@@ -52,7 +52,7 @@ router.put(
     const errors = validationResult(req);
     if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
 
-    const [[type]] = await pool.query('SELECT id FROM document_types WHERE id = ?', [req.params.id]);
+    const [[type]] = await pool.query('SELECT id FROM document_types WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
     if (!type) return fail(res, 'Document type not found', 404);
 
     const { name, code } = req.body;
@@ -67,7 +67,7 @@ router.put(
 
 /** DELETE /api/document-types/:id — refuses if still referenced by documents. */
 router.delete('/:id', allowRoles('Records Manager', 'System Administrator'), asyncHandler(async (req, res) => {
-  const [[type]] = await pool.query('SELECT id, name FROM document_types WHERE id = ?', [req.params.id]);
+  const [[type]] = await pool.query('SELECT id, name FROM document_types WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
   if (!type) return fail(res, 'Document type not found', 404);
 
   const [[{ docCount }]] = await pool.query('SELECT COUNT(*) AS docCount FROM documents WHERE document_type_id = ?', [req.params.id]);

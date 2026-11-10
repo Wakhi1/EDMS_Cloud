@@ -57,10 +57,14 @@ async function logAudit({ userId = null, companyId = null, action, recordType = 
       const payload = { userId, action, recordType, recordId, detail, ip, userAgent, ts: Date.now() };
       const entryHash = computeHash(prevHash, payload);
 
+      // Most callers don't pass companyId, so fall back to the acting user's
+      // company — the Audit Trail is filtered by company, and an entry with
+      // none would be invisible to everyone. (company_id isn't part of the
+      // hashed payload, so this doesn't affect chain verification.)
       await conn.query(
         `INSERT INTO audit_log (company_id, user_id, action, record_type, record_id, detail, ip_address, user_agent, prev_hash, entry_hash)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [companyId, userId, action, recordType, recordId, detail, ip, userAgent, prevHash, entryHash]
+         VALUES (COALESCE(?, (SELECT company_id FROM users WHERE id = ?)), ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [companyId, userId, userId, action, recordType, recordId, detail, ip, userAgent, prevHash, entryHash]
       );
     });
   } catch (err) {

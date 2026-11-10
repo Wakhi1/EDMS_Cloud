@@ -12,6 +12,7 @@ import '../../../core/theme/pspf_tokens.dart';
 import '../../../core/utils/mime_type.dart';
 import '../../integrations/providers/integrations_providers.dart';
 import '../../repository/providers/repository_providers.dart';
+import '../../scanning/scan_dialog.dart';
 import '../providers/upload_batch_storage_provider.dart';
 import '../providers/upload_queue_provider.dart';
 import 'widgets/storage_location_dialog.dart';
@@ -41,6 +42,13 @@ class SmartUploadScreen extends ConsumerWidget {
     if (picked.isEmpty) return;
     final files = [for (final f in picked) (bytes: await f.readAsBytes(), fileName: f.name, mimeType: mimeTypeForExtension(extensionOf(f.name)))];
     ref.read(uploadQueueProvider.notifier).addFiles(files);
+  }
+
+  /// Scans from this PC's scanner (NAPS2 scan bridge) straight into the review queue.
+  Future<void> _scan(BuildContext context, WidgetRef ref) async {
+    final scanned = await ScanDialog.show(context);
+    if (scanned == null) return;
+    ref.read(uploadQueueProvider.notifier).addFiles([(bytes: scanned.bytes, fileName: scanned.fileName, mimeType: 'application/pdf')]);
   }
 
   Future<void> _handleDroppedFiles(WidgetRef ref, List<DropItem> items) async {
@@ -87,6 +95,12 @@ class SmartUploadScreen extends ConsumerWidget {
                 ),
               ),
               const _StorageLocationSummary(),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => _scan(context, ref),
+                icon: const Icon(Icons.document_scanner_outlined, size: 16),
+                label: const Text('Scan'),
+              ),
               const SizedBox(width: 8),
               ElevatedButton.icon(onPressed: () => _pickFiles(ref), icon: const Icon(Icons.add, size: 16), label: const Text('Add files')),
             ],

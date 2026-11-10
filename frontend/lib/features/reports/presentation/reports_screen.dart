@@ -19,6 +19,7 @@ import '../../repository/providers/repository_providers.dart';
 import '../providers/reports_providers.dart';
 import 'widgets/customize_report_dialog.dart';
 import 'widgets/export_report_dialog.dart';
+import 'widgets/report_summary_band.dart';
 
 const _kClassifications = <String>['public', 'internal', 'restricted', 'confidential'];
 final _dateFormat = DateFormat('yyyy-MM-dd');
@@ -59,7 +60,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     setState(() => _exporting = true);
     try {
       final f = ref.read(reportsFiltersProvider);
-      final sections = ref.read(selectedReportSectionsProvider);
+      final sections = ref.read(selectedReportSectionsProvider).intersection(ref.read(reportsAllowedSectionsProvider));
       final result = await ref
           .read(reportsApiProvider)
           .export(
@@ -169,11 +170,20 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
               ],
             ),
           ),
+          const SizedBox(height: 10),
+          const ReportDatePresets(),
           const SizedBox(height: 12),
+          const ReportSummaryBand(),
+          const SizedBox(height: 16),
+          Text(
+            'DETAIL',
+            style: TextStyle(fontSize: 10, letterSpacing: 0.8, fontWeight: FontWeight.w700, color: context.tokens.ink3),
+          ),
+          const SizedBox(height: 6),
           GridView(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: columns, childAspectRatio: 1.3, crossAxisSpacing: 10, mainAxisSpacing: 10),
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: columns, childAspectRatio: 1.2, crossAxisSpacing: 10, mainAxisSpacing: 10),
             // Keyed by the same section keys as kReportSectionDefs (see
             // reports_providers.dart) and built in that same order, so
             // "Customize" and GET /export always agree on what a section is.
@@ -202,7 +212,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
                 'audit-actions': _CountBarListCard(title: 'Audit actions breakdown', provider: reportsAuditActionsProvider, colorKey: _ChartColor.bad),
                 'top-users': _CountBarListCard(title: 'Top audit actors', provider: reportsTopUsersProvider, colorKey: _ChartColor.accD),
               }.entries)
-                if (ref.watch(selectedReportSectionsProvider).contains(entry.key)) entry.value,
+                if (ref.watch(selectedReportSectionsProvider).contains(entry.key) && ref.watch(reportsAllowedSectionsProvider).contains(entry.key)) entry.value,
             ],
           ),
         ],
@@ -235,10 +245,15 @@ class _SectionCard extends StatelessWidget {
     final tokens = context.tokens;
     return Container(
       decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+        border: Border(
+          top: BorderSide(color: tokens.acc, width: 2),
+          left: BorderSide(color: tokens.line),
+          right: BorderSide(color: tokens.line),
+          bottom: BorderSide(color: tokens.line),
+        ),
         color: tokens.surf,
       ),
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+      padding: const EdgeInsets.fromLTRB(14, 11, 14, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -248,7 +263,7 @@ class _SectionCard extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 10),
           Expanded(child: child),
         ],
       ),

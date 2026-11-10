@@ -35,6 +35,7 @@ const { watermarkPdf } = require('../services/watermark.service');
 const { redactBankNumbers } = require('../services/redaction.service');
 const { autoTriggerWorkflow } = require('../services/workflow.service');
 const logger = require('../config/logger');
+const { firstForeignReference, unknownReferenceMessage } = require('../utils/companyScope');
 
 const router = express.Router();
 router.use(authenticate);
@@ -46,8 +47,8 @@ router.use(authenticate);
  */
 router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res) => {
   const { q, folderId, departmentId, status, documentTypeId, captureBatchId } = req.query;
-  const clauses = [];
-  const params = [];
+  const clauses = ['d.company_id = ?'];
+  const params = [req.user.companyId];
 
   if (q) {
     clauses.push(
@@ -100,12 +101,15 @@ router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res)
 /** GET /api/documents/:id — full metadata for the document viewer. */
 router.get('/:id', requireModuleAccess('viewer'), asyncHandler(async (req, res) => {
   const [rows] = await pool.query(
-    `SELECT d.*, dt.name AS document_type, f.path AS folder_path, u.full_name AS owner_name,
-            v.page_count, v.page_count_estimated, dso.provider AS storage_provider
+    `SELECT d.*, dt.name AS document_type, f.path AS folder_path, u.full_name AS owner_name, dep.name AS department,
+            v.page_count, v.page_count_estimated, v.file_name, v.mime_type, v.size_bytes, v.version_no AS current_version_no,
+            rc.name AS retention_class_name, dso.provider AS storage_provider
      FROM documents d
      JOIN document_types dt ON dt.id = d.document_type_id
      JOIN folders f ON f.id = d.folder_id
      JOIN users u ON u.id = d.owner_id
+     LEFT JOIN departments dep ON dep.id = d.department_id
+     LEFT JOIN retention_classes rc ON rc.id = d.retention_class_id
      LEFT JOIN document_versions v ON v.id = d.current_version_id
      LEFT JOIN document_storage_objects dso ON dso.id = v.storage_object_id
      WHERE d.id = ?`,
@@ -224,7 +228,7 @@ router.post('/ocr-preview', requireModuleAccess('capture', true), upload.single(
     text: ocrResult.text, fileName: req.file.originalname, companyId: req.user.companyId,
   });
   const suggestedDocumentTypeId = suggestedType ? suggestedType.id : null;
-  const duplicateOf = await findDuplicateByContentHash(sha256(req.file.buffer));
+  const duplicateOf = await findDuplicateByContentHash(sha256(req.file.buffer), req.user.companyId);
 
   return ok(res, {
     text: ocrResult.text,
@@ -347,6 +351,10 @@ router.put(
     if (watermarkMode !== undefined && !['inherit', 'on', 'off'].includes(watermarkMode)) {
       return fail(res, 'watermarkMode must be one of inherit, on, off', 422);
     }
+    const foreign = await firstForeignReference(req.user.companyId, {
+      folders: folderId, document_types: documentTypeId, departments: departmentId, retention_classes: retentionClassId,
+    });
+    if (foreign) return fail(res, unknownReferenceMessage(foreign), 422);
 
     // Move the physical file to the destination folder's storage provider
     // (if different) before the folder_id column itself changes, so a
@@ -398,7 +406,7 @@ router.delete('/:id', requireModuleAccess('repository', true), asyncHandler(asyn
  * erased, only marked disposed (and excluded from every normal listing).
  */
 router.post('/recycle-bin/empty', requireModuleAccess('repository', true), asyncHandler(async (req, res) => {
-  const [docs] = await pool.query(`SELECT id, record_no FROM documents WHERE status = 'archived'`);
+  const [docs] = await pool.query(`SELECT id, record_no FROM documents WHERE status = 'archived' AND company_id = ?`, [req.user.companyId]);
   let disposed = 0;
   for (const doc of docs) {
     // eslint-disable-next-line no-await-in-loop

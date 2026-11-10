@@ -70,10 +70,9 @@ function scoreType(type, fileName, text) {
   return score;
 }
 
+/** The company's own document types — never another organisation's, which a record couldn't be filed under. */
 async function loadTypes(companyId) {
-  const [types] = companyId
-    ? await pool.query('SELECT id, code, name FROM document_types WHERE company_id = ? ORDER BY id', [companyId])
-    : await pool.query('SELECT id, code, name FROM document_types ORDER BY id');
+  const [types] = await pool.query('SELECT id, code, name FROM document_types WHERE company_id = ? ORDER BY id', [companyId]);
   return types;
 }
 
@@ -110,11 +109,15 @@ function suggestDocumentTypeCode(text) {
   return hit ? hit[0] : null;
 }
 
-/** Resolves a document_types.code to its id, falling back to DEFAULT_TYPE_CODE when unrecognised/absent. */
-async function resolveDocumentTypeId(code) {
-  const [[type]] = await pool.query('SELECT id FROM document_types WHERE code = ?', [code || DEFAULT_TYPE_CODE]);
+/**
+ * Resolves a document_types.code to [companyId]'s type id, falling back to
+ * DEFAULT_TYPE_CODE when unrecognised/absent. Codes repeat across
+ * companies, so the company is required.
+ */
+async function resolveDocumentTypeId(code, companyId) {
+  const [[type]] = await pool.query('SELECT id FROM document_types WHERE code = ? AND company_id = ?', [code || DEFAULT_TYPE_CODE, companyId]);
   if (type) return type.id;
-  const [[fallback]] = await pool.query('SELECT id FROM document_types WHERE code = ?', [DEFAULT_TYPE_CODE]);
+  const [[fallback]] = await pool.query('SELECT id FROM document_types WHERE code = ? AND company_id = ?', [DEFAULT_TYPE_CODE, companyId]);
   return fallback ? fallback.id : null;
 }
 

@@ -116,7 +116,9 @@ class _CustomizeReportDialogState extends ConsumerState<CustomizeReportDialog> {
               ),
               const Divider(height: 24),
               Text('Sections to show', style: Theme.of(context).textTheme.labelLarge),
+              // Only the sections this role may see (GET /reports/summary's allowedSections).
               for (final def in kReportSectionDefs)
+                if (ref.watch(reportsAllowedSectionsProvider).contains(def.$1))
                 CheckboxListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,

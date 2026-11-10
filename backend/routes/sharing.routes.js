@@ -30,7 +30,11 @@ function makeToken() {
   return crypto.randomBytes(32).toString('base64url');
 }
 
-/** GET /api/sharing — this company's share links, most recent first. */
+/**
+ * GET /api/sharing — this company's share links, most recent first, for
+ * records the caller may open. The list carries live tokens (a token alone
+ * opens the record publicly), so both filters matter.
+ */
 router.get('/', authenticate, requireModuleAccess('repository'), asyncHandler(async (req, res) => {
   const [rows] = await pool.query(
     `SELECT sl.id, sl.token, sl.expires_at, sl.revoked_at, sl.access_count, sl.last_accessed_at, sl.created_at,
@@ -38,9 +42,11 @@ router.get('/', authenticate, requireModuleAccess('repository'), asyncHandler(as
      FROM document_share_links sl
      JOIN documents d ON d.id = sl.document_id
      JOIN users u ON u.id = sl.created_by
-     ORDER BY sl.created_at DESC LIMIT 200`
+     WHERE sl.company_id = ? AND d.company_id = ?
+     ORDER BY sl.created_at DESC LIMIT 200`,
+    [req.user.companyId, req.user.companyId]
   );
-  return ok(res, rows);
+  return ok(res, await aclService.filterAccessible(req.user.id, req.user.role, 'document', rows, 'document_id'));
 }));
 
 /** POST /api/sharing — { documentId, expiresInHours } → { token, expiresAt }. Requires edit access to the document (same as Delete). */
