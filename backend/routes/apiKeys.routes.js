@@ -59,7 +59,7 @@ router.post('/', requireModuleAccess('integrations', true), [body('name').trim()
   const folderId = await validFolderId(req.body.folderId, req.user.companyId);
   if (folderId === false) return fail(res, 'Unknown destination folder', 422);
 
-  const rawKey = `pspf_${crypto.randomBytes(24).toString('hex')}`;
+  const rawKey = `mtn_${crypto.randomBytes(24).toString('hex')}`;
   const keyPrefix = rawKey.slice(0, 12);
 
   const [result] = await pool.query(

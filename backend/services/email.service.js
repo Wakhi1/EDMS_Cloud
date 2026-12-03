@@ -47,7 +47,7 @@ async function resolveSmtpConfig() {
   const secure = config.secure ?? (process.env.SMTP_SECURE === 'true');
   const user = config.user || process.env.SMTP_USER;
   const password = config.password || process.env.SMTP_PASSWORD;
-  const from = config.from || process.env.SMTP_FROM || 'PSPF EDMS <no-reply@pspf.co.sz>';
+  const from = config.from || process.env.SMTP_FROM || 'MTN EDMS <no-reply@docsecuresd.com>';
   return { host, port, secure, user, password, from };
 }
 

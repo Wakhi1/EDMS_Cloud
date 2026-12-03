@@ -10,7 +10,7 @@ const { pool } = require('../config/db');
 const logger = require('../config/logger');
 
 /** MySQL named lock serialising chain writes (and the retention purge). */
-const CHAIN_LOCK = 'pspf_edms_audit_chain';
+const CHAIN_LOCK = 'mtn_edms_audit_chain';
 const LOCK_TIMEOUT_SECONDS = 10;
 
 async function getLastHash(conn) {

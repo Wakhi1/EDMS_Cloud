@@ -56,17 +56,29 @@ async function poll(config) {
   const remoteDir = config.path || '/';
   return withClient(config, async (client) => {
     const listing = await client.list(remoteDir);
+    // Hidden files are never records — cPanel puts a ".ftpquota" in every FTP
+    // account's folder, and FTP clients upload under dot/".part" temp names.
+    const incoming = listing.filter((item) => item.isFile && !item.name.startsWith('.'));
+    if (!incoming.length) return [];
+
+    const processedDir = posix.join(remoteDir, 'processed');
+    await client.ensureDir(processedDir);
+    const taken = new Set((await client.list(processedDir)).map((item) => item.name));
+    await client.cd('/'); // ensureDir/list leave the client's cwd changed — reset before rename
+
     const files = [];
-    for (const item of listing) {
-      if (!item.isFile) continue;
+    for (const item of incoming) {
       const chunks = [];
       const sink = new Writable({ write(chunk, _enc, cb) { chunks.push(chunk); cb(); } });
       await client.downloadTo(sink, posix.join(remoteDir, item.name));
       const buffer = Buffer.concat(chunks);
 
-      await client.ensureDir(posix.join(remoteDir, 'processed'));
-      await client.cd('/'); // ensureDir leaves the client's cwd changed — reset before rename
-      await client.rename(posix.join(remoteDir, item.name), posix.join(remoteDir, 'processed', item.name));
+      // Never overwrite an earlier file of the same name in processed/.
+      const ext = posix.extname(item.name);
+      let target = item.name;
+      for (let i = 1; taken.has(target); i += 1) target = `${item.name.slice(0, item.name.length - ext.length)} (${i})${ext}`;
+      taken.add(target);
+      await client.rename(posix.join(remoteDir, item.name), posix.join(processedDir, target));
 
       files.push({ fileName: item.name, buffer, mimeType: mimeFromExtension(item.name) });
     }

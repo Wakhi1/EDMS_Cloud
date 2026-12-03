@@ -107,7 +107,7 @@ function runFromFile(cmd, args, inFilePath) {
  */
 async function runBackup({ createdBy, companyId = null, ip }) {
   await fsp.mkdir(TMP_DIR, { recursive: true });
-  const dbName = process.env.DB_NAME || 'pspf_edms';
+  const dbName = process.env.DB_NAME || 'mtn_edms';
   const stamp = new Date().toISOString().replace(/[:.]/g, '-');
   const tmpFile = path.join(TMP_DIR, `${dbName}-${stamp}.sql`);
   const fileKey = `system-backups/${dbName}-${stamp}.sql.enc`;
@@ -216,7 +216,7 @@ async function restoreBackup({ backupId, confirmationPhrase, performedBy, ip }) 
     await fsp.writeFile(tmpFile, plaintext);
     await withEngine(
       MYSQL_CLI_PATH,
-      () => runFromFile(MYSQL_CLI_PATH, [...DB_ARGS(), process.env.DB_NAME || 'pspf_edms'], tmpFile),
+      () => runFromFile(MYSQL_CLI_PATH, [...DB_ARGS(), process.env.DB_NAME || 'mtn_edms'], tmpFile),
       () => sqlDump.restoreFromFile(tmpFile)
     );
 

@@ -7,6 +7,7 @@ class Env {
 
   static const apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://edms.docsecuresd.com',
+    defaultValue: 'https://mtn.edms.docsecuresd.com',
+    // defaultValue: 'http://localhost:4008',
   );
 }

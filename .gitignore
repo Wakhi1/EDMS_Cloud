@@ -2,3 +2,6 @@
 .DS_Store
 Thumbs.db
 *.log
+
+# Initial admin passwords generated with a clean database — never commit
+database/*.ADMIN-PASSWORD.txt

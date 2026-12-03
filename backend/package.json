@@ -1,7 +1,7 @@
 {
-  "name": "pspf-edms-backend",
+  "name": "mtn-edms-backend",
   "version": "1.0.0",
-  "description": "PSPF Electronic Document & Records Management System - API backend",
+  "description": "MTN Electronic Document & Records Management System - API backend",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

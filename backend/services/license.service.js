@@ -25,7 +25,7 @@ async function getStoredLicenseKey() {
 async function storeLicenseKey(licenseKey) {
   await pool.query(
     `INSERT INTO system_settings (setting_key, company_id, setting_value, description)
-     VALUES (?, ?, ?, 'The license key this deployment was activated with — verified live against DocSecure''s licensing platform on every check')
+     VALUES (?, ?, ?, 'The license key this deployment was activated with — verified live against Docsecure''s licensing platform on every check')
      ON DUPLICATE KEY UPDATE setting_value = ?`,
     [LICENSE_KEY_SETTING, HOME_COMPANY_ID, licenseKey, licenseKey]
   );

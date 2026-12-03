@@ -11,7 +11,7 @@ const bcrypt = require('bcryptjs');
 const { pool } = require('../config/db');
 
 function generateTotpSecret(userEmail) {
-  return speakeasy.generateSecret({ name: `PSPF EDMS (${userEmail})`, length: 20 });
+  return speakeasy.generateSecret({ name: `MTN EDMS (${userEmail})`, length: 20 });
 }
 
 async function generateTotpQrDataUrl(otpauthUrl) {

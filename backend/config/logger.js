@@ -41,7 +41,7 @@ const errorRotateTransport = new winston.transports.DailyRotateFile({
 const logger = winston.createLogger({
   level: process.env.LOG_LEVEL || 'info',
   format: combine(errors({ stack: true }), timestamp(), json()),
-  defaultMeta: { service: 'pspf-edms-api' },
+  defaultMeta: { service: 'mtn-edms-api' },
   transports: [fileRotateTransport, errorRotateTransport],
   exceptionHandlers: [
     new winston.transports.DailyRotateFile({

@@ -3,7 +3,7 @@
  * Re-verifies this deployment's license against docsecure-platform-
  * provider — once, synchronously, at server startup (server.js awaits
  * runInitialCheck() before it starts accepting connections, so "the
- * server is up" and "the license has been checked with DocSecure" are
+ * server is up" and "the license has been checked with Docsecure" are
  * the same moment, not a background race), then again every hour after
  * that (startScheduler) to catch a revoke/suspend/renewal issued
  * centrally. There's nothing to write locally on a tick — the check
@@ -26,7 +26,7 @@ let timer = null;
  * but the result is logged before the server is considered ready.
  */
 async function runInitialCheck() {
-  logger.info('Verifying license with DocSecure platform-provider...', { baseUrl: process.env.PLATFORM_PROVIDER_BASE_URL || '(not configured)' });
+  logger.info('Verifying license with Docsecure platform-provider...', { baseUrl: process.env.PLATFORM_PROVIDER_BASE_URL || '(not configured)' });
   const result = await checkDeploymentLicense('scheduled_check');
   logger.info('Initial license verification complete', { active: result.ok, reason: result.reason });
 }

@@ -27,13 +27,13 @@ function statusPayload(result) {
 }
 
 const ERROR_MESSAGES = {
-  not_configured: 'This deployment is not configured to reach DocSecure’s licensing platform.',
-  provider_unreachable: 'Could not reach DocSecure’s licensing platform. Try again shortly.',
+  not_configured: 'This deployment is not configured to reach Docsecure’s licensing platform.',
+  provider_unreachable: 'Could not reach Docsecure’s licensing platform. Try again shortly.',
   not_found: 'That license key was not recognized.',
   expired: 'That license has expired.',
-  suspended: 'That license is suspended. Contact DocSecure.',
+  suspended: 'That license is suspended. Contact Docsecure.',
   revoked: 'That license has been revoked.',
-  company_suspended: 'This organization\'s account is suspended. Contact DocSecure.',
+  company_suspended: 'This organization\'s account is suspended. Contact Docsecure.',
 };
 
 /** GET /api/license/status — does this deployment currently hold a valid license? */

@@ -304,7 +304,7 @@ async function completeFederatedSignIn(req, res, profile, providerName) {
       [profile.email]
     );
     if (!byEmail[0]) {
-      return fail(res, 'No PSPF EDMS account exists for this identity. Ask a System Administrator to provision one.', 403);
+      return fail(res, 'No MTN EDMS account exists for this identity. Ask a System Administrator to provision one.', 403);
     }
     user = byEmail[0];
     await pool.query(

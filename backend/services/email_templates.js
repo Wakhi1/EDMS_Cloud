@@ -12,7 +12,7 @@
  * needs to look professional in.
  */
 
-const DEFAULT_NAME = 'PSPF EDMS';
+const DEFAULT_NAME = 'MTN EDMS';
 const DEFAULT_PRIMARY = '#0088B0'; // matches frontend/lib/core/theme/pspf_tokens.dart's light-theme accent
 
 function escapeHtml(value) {

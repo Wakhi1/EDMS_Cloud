@@ -93,7 +93,7 @@ async function run() {
   // Idempotent: matches nothing once this has already run.
   const [staleResult] = await pool.query(
     `UPDATE licenses SET status = 'revoked', revoked_at = NOW(),
-       revoke_reason = 'Locally self-issued licenses are no longer trusted — DocSecure platform-provider is now the sole source of truth'
+       revoke_reason = 'Locally self-issued licenses are no longer trusted — Docsecure platform-provider is now the sole source of truth'
      WHERE status = 'active' AND source = 'local'`
   );
   if (staleResult.affectedRows) {

@@ -115,7 +115,7 @@ app.use("/api/license", licenseLimiter);
 app.get("/health", (req, res) =>
   res.json({
     status: "ok",
-    service: "pspf-edms-api",
+    service: "mtn-edms-api",
     time: new Date().toISOString(),
   }),
 );
@@ -133,14 +133,14 @@ const PORT = process.env.PORT || 4000;
   try {
     await testConnection(logger);
     // Blocking, on purpose: every company's license is checked against
-    // DocSecure's platform-provider before this deployment starts
+    // Docsecure's platform-provider before this deployment starts
     // accepting connections at all — not fired off in the background
     // after the port is already open. A provider outage doesn't crash
     // the boot (see runInitialCheck's doc comment), but "the server is
     // up" and "licenses have been verified" happen in that order, not a race.
     await runInitialLicenseCheck();
     app.listen(PORT, () =>
-      logger.info(`PSPF EDMS API listening on port ${PORT}`, {
+      logger.info(`MTN EDMS API listening on port ${PORT}`, {
         env: process.env.NODE_ENV,
       }),
     );

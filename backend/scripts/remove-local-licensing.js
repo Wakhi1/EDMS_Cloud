@@ -67,7 +67,7 @@ async function ensureLicenseKeySetting() {
   logger.info('Adding system_settings.license_key placeholder row...');
   await pool.query(
     `INSERT INTO system_settings (setting_key, company_id, setting_value, description)
-     VALUES ('license_key', 1, NULL, 'The license key this deployment was activated with — verified live against DocSecure''s licensing platform on every check')`
+     VALUES ('license_key', 1, NULL, 'The license key this deployment was activated with — verified live against Docsecure''s licensing platform on every check')`
   );
 }
 

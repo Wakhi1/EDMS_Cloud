@@ -195,7 +195,7 @@ class Endpoints {
   static String backupRestore(String id) => '/api/backup/$id/restore';
 
   // license.routes.js — this deployment's own license status/activation,
-  // checked before the login screen. DocSecure's docsecure-platform-provider
+  // checked before the login screen. Docsecure's docsecure-platform-provider
   // is the actual licensing authority now; there is no local platform-admin
   // console anymore (see git history for routes/platform-admin/'s removal).
   static const licenseStatus = '/api/license/status';

@@ -67,7 +67,7 @@ class _LicenseActivationScreenState extends ConsumerState<LicenseActivationScree
                           const SizedBox(height: 4),
                           Text(
                             'This installation doesn\'t have an active license yet. Enter the license key '
-                            'DocSecure emailed your organization to activate it.',
+                            'Docsecure emailed your organization to activate it.',
                             style: textTheme.bodyMedium?.copyWith(color: tokens.ink2),
                           ),
                           const SizedBox(height: 16),
@@ -142,13 +142,13 @@ class _HeroPanel extends ConsumerWidget {
           SizedBox(
             width: 380,
             child: Text(
-              'Electronic Document & Records Management System, licensed and supported by DocSecure Eswatini.',
+              'Electronic Document & Records Management System, licensed and supported by Docsecure Eswatini.',
               style: textTheme.bodyLarge?.copyWith(color: tokens.ink2),
             ),
           ),
           const Spacer(),
           Text(
-            'This deployment checks in with DocSecure\'s licensing platform to confirm it\'s authorized to run.',
+            'This deployment checks in with Docsecure\'s licensing platform to confirm it\'s authorized to run.',
             style: textTheme.bodySmall?.copyWith(color: tokens.ink3),
           ),
         ],

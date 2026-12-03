@@ -50,7 +50,7 @@ async function dumpToFile(outFilePath, { ignoreTables = [] } = {}) {
     await conn.query('SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ');
     await conn.query('START TRANSACTION WITH CONSISTENT SNAPSHOT');
 
-    await writeLine(out, `-- PSPF EDMS database dump (Node engine) ${new Date().toISOString()}`);
+    await writeLine(out, `-- MTN EDMS database dump (Node engine) ${new Date().toISOString()}`);
     await writeLine(out, 'SET NAMES utf8mb4;');
     await writeLine(out, 'SET FOREIGN_KEY_CHECKS = 0;');
     await writeLine(out, "SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';");

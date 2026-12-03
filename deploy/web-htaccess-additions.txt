@@ -1,0 +1,38 @@
+# =====================================================================
+# Lines to ADD to the site's existing .htaccess (cPanel File Manager ->
+# the site folder -> .htaccess -> Edit). Paste them BELOW the block
+#
+#   # DO NOT REMOVE. CLOUDLINUX PASSENGER CONFIGURATION BEGIN
+#   ...
+#   # DO NOT REMOVE. CLOUDLINUX PASSENGER CONFIGURATION END
+#
+# NEVER replace the whole file: that block is what sends /api/... to the
+# Node.js app. Without it the web server answers every API call with its
+# own "404 Not Found" page and the app shows "Can't reach ...".
+# If the block is ever lost: Setup Node.js App -> STOP APP -> START APP
+# re-creates it.
+# =====================================================================
+
+# --- Always HTTPS -----------------------------------------------------
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteCond %{HTTPS} !=on
+  RewriteCond %{HTTP:X-Forwarded-Proto} !https
+  RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
+</IfModule>
+
+<IfModule mod_headers.c>
+  Header always set Strict-Transport-Security "max-age=63072000; includeSubDomains"
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  Header always set X-Frame-Options "SAMEORIGIN"
+
+  # --- Never serve a stale web app after a deployment -----------------
+  <FilesMatch "^(index\.html|flutter_service_worker\.js|flutter_bootstrap\.js|version\.json|main\.dart\.js|manifest\.json)$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+  </FilesMatch>
+</IfModule>
+
+AddType application/wasm .wasm

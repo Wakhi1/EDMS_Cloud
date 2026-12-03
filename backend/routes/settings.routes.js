@@ -117,7 +117,7 @@ router.put(
     if (!licenseKey) return fail(res, 'This deployment has no active license to update branding for.', 409);
 
     const baseUrl = process.env.PLATFORM_PROVIDER_BASE_URL;
-    if (!baseUrl) return fail(res, 'This deployment is not configured to reach DocSecure’s licensing platform.', 502);
+    if (!baseUrl) return fail(res, 'This deployment is not configured to reach Docsecure’s licensing platform.', 502);
 
     const verification = await verifyLicenseKeyWithProvider(licenseKey);
     if (!verification.valid) return fail(res, 'This deployment’s license is not currently valid.', 403);
@@ -132,7 +132,7 @@ router.put(
       payload = await response.json();
       if (!response.ok) return fail(res, payload.error || 'Could not update theme.', response.status);
     } catch {
-      return fail(res, 'Could not reach DocSecure’s licensing platform.', 502);
+      return fail(res, 'Could not reach Docsecure’s licensing platform.', 502);
     }
 
     await logAudit({ userId: req.user.id, companyId: req.user.companyId, action: 'Edit', recordType: 'branding_theme', recordId: 'theme', ip: req.ip });

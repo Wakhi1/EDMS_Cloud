@@ -17,7 +17,7 @@ A build from an older checkout looks fine but has none of the new screens (e.g. 
 Everything — the web app, the API and the scan bridge's allowed address — must be on `https://`.
 
 1. **Certificates.** cPanel → **SSL/TLS Status** → tick both the app domain (e.g. `edms.yourdomain`) and the API domain/subdomain (e.g. `api.edms.yourdomain`) → **Run AutoSSL**. Wait until both show a valid certificate (green padlock when you open them).
-2. **Force HTTPS on the web app.** The build includes `.htaccess` (from `frontend/web/.htaccess`): it redirects `http://` to `https://`, sets HSTS and security headers, and stops browsers from keeping an old version after a deploy. Make sure it is in the web app's document root after uploading (some FTP clients hide dotfiles).
+2. **Force HTTPS on the web app.** Add the lines in `deploy/web-htaccess-additions.txt` to the site's **existing** `.htaccess`, *below* the `CLOUDLINUX PASSENGER CONFIGURATION` block (redirect to https, HSTS and security headers, no stale app after a deploy). **Never replace that `.htaccess`**: when the Node app and the web app share one site folder, the Passenger block in it is what sends `/api/...` to Node. Without it every API call gets the web server's own "404 Not Found" page and the app shows "Can't reach …". If it's lost: Setup Node.js App → STOP APP → START APP recreates it.
 3. **Force HTTPS on the API.** cPanel → **Domains** → the API domain → turn on **Force HTTPS Redirect**. (The API's own `.htaccess` only blocks direct file access; Passenger serves the app.) The API also sends HSTS itself (`helmet` in `server.js`).
 4. **API settings for HTTPS** in the API's `.env`:
    ```
@@ -88,7 +88,7 @@ On your build machine:
 cd frontend
 flutter build web --release --dart-define=API_BASE_URL=https://<api-domain>
 ```
-Upload the contents of `frontend/build/web/` to the site's document root (replace the old files; keep any `.htaccess` you added). Windows desktop build: `flutter build windows --release --dart-define=API_BASE_URL=https://<api-domain>`.
+Upload the contents of `frontend/build/web/` to the site's document root, replacing the old app files — but **keep the existing `.htaccess`** (the build doesn't contain one). Windows desktop build: `flutter build windows --release --dart-define=API_BASE_URL=https://<api-domain>`.
 
 ## 5. After deploying — check
 1. Sign in as the administrator; the dashboard loads.

@@ -39,7 +39,7 @@ const vonage = {
       api_key: process.env.VONAGE_API_KEY,
       api_secret: process.env.VONAGE_API_SECRET,
       to: toE164.replace('+', ''),
-      from: config.from || process.env.VONAGE_FROM || 'PSPFEDMS',
+      from: config.from || process.env.VONAGE_FROM || 'MTNEDMS',
       text: body,
     });
     const response = await fetch(VONAGE_SMS_ENDPOINT, {
@@ -152,7 +152,7 @@ async function sendSms(toE164, body) {
 }
 
 const sendMfaOtpSms = (toE164, code) =>
-  sendSms(toE164, `PSPF EDMS verification code: ${code}. Expires in 5 minutes.`);
+  sendSms(toE164, `MTN EDMS verification code: ${code}. Expires in 5 minutes.`);
 
 /**
  * Integration "test" tester (see routes/integrations.routes.js testerFor) —

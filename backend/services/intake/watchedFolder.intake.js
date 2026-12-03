@@ -27,7 +27,9 @@ const logger = require('../../config/logger');
 function root() {
   const configured = process.env.WATCHED_INTAKE_ROOT;
   if (configured) return path.resolve(configured);
-  return path.resolve(__dirname, '../../../watched-intake');
+  // The API's own folder (backend/ = edms_api/ on the server), whose .htaccess
+  // denies web access — never the public site folder above it.
+  return path.resolve(__dirname, '../../watched-intake');
 }
 
 /** Resolves config.path under the intake root, rejecting any attempt to escape it. */
