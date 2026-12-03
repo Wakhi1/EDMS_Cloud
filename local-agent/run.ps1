@@ -1,8 +1,9 @@
 # local-agent/run.ps1
-# Runs one scan-and-upload pass of agent.js. Register this in Windows Task
-# Scheduler (Action: "Start a program", Program: powershell.exe, Arguments:
+# Runs ONE scan-and-upload pass of agent.js and exits — for Windows Task
+# Scheduler on a repeating trigger, if you prefer that to leaving start.bat
+# running. (Action: "Start a program", Program: powershell.exe, Arguments:
 # -NoProfile -ExecutionPolicy Bypass -File "C:\path\to\local-agent\run.ps1")
-# on a repeating trigger (e.g. every 5 minutes) — see README.md.
+# See README.md. Don't use both this and start.bat's agent at once.
 $ErrorActionPreference = 'Stop'
 Set-Location -Path $PSScriptRoot
-node agent.js
+node agent.js --once
