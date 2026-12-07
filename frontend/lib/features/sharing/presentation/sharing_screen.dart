@@ -3,11 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/widgets/stat_grid.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/document_record.dart';
 import '../../../core/models/share_link.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../providers/sharing_providers.dart';
@@ -103,13 +105,13 @@ class SharingScreen extends ConsumerWidget {
     final linksAsync = ref.watch(shareLinksProvider);
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text('Records / Sharing & Links', style: Theme.of(context).textTheme.titleMedium),
+              Text('Sharing & Links', style: Theme.of(context).textTheme.titleLarge),
               const Spacer(),
               ElevatedButton.icon(
                 onPressed: () => _createShare(context, ref),
@@ -122,6 +124,23 @@ class SharingScreen extends ConsumerWidget {
           Text(
             'Expiring, revocable links — a recipient needs no EDMS account to view or download.',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(color: context.tokens.ink2),
+          ),
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final links = linksAsync.valueOrNull;
+              final t = context.tokens;
+              final live = links?.where((l) => l.isActive).length;
+              return StatGrid(
+                items: [
+                  StatItem(Icons.link, 'Links', links == null ? '…' : '${links.length}'),
+                  StatItem(Icons.public, 'Live', live == null ? '…' : '$live', color: t.ok),
+                  StatItem(Icons.timer_off_outlined, 'Expired', links == null ? '…' : '${links.where((l) => !l.isRevoked && l.isExpired).length}', color: t.ink3),
+                  StatItem(Icons.link_off, 'Revoked', links == null ? '…' : '${links.where((l) => l.isRevoked).length}', color: t.bad),
+                  StatItem(Icons.visibility_outlined, 'Opens', links == null ? '…' : '${links.fold<int>(0, (s, l) => s + l.accessCount)}'),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 14),
           Expanded(
@@ -151,8 +170,8 @@ class _LinksList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

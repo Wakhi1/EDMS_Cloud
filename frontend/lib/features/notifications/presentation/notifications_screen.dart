@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/widgets/stat_grid.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/notification_item.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../providers/notifications_providers.dart';
@@ -42,13 +44,13 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
     final hasUnread = notifsAsync.valueOrNull?.any((n) => !n.isRead) ?? false;
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text('Work / Notifications', style: Theme.of(context).textTheme.titleMedium),
+              Text('Notifications', style: Theme.of(context).textTheme.titleLarge),
               const Spacer(),
               ElevatedButton(
                 onPressed: (!hasUnread || _markingAll) ? null : _markAllRead,
@@ -57,6 +59,24 @@ class _NotificationsScreenState extends ConsumerState<NotificationsScreen> {
                     : const Text('Mark all read'),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final rows = notifsAsync.valueOrNull;
+              final tokens = context.tokens;
+              final today = DateTime.now().toIso8601String().split('T').first;
+              int of(bool Function(NotificationItem) f) => rows?.where(f).length ?? 0;
+              return StatGrid(
+                items: [
+                  StatItem(Icons.notifications_none, 'All', rows == null ? '…' : '${rows.length}'),
+                  StatItem(Icons.mark_email_unread_outlined, 'Unread', '${of((n) => !n.isRead)}', color: of((n) => !n.isRead) > 0 ? tokens.warn : tokens.ok),
+                  StatItem(Icons.today_outlined, 'Today', '${of((n) => '${n.createdAt}'.startsWith(today))}'),
+                  StatItem(Icons.task_alt, 'Approvals', '${of((n) => '${n.type}'.contains('approv'))}'),
+                  StatItem(Icons.forum_outlined, 'Comments', '${of((n) => n.type == 'document_comment')}'),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 14),
           Expanded(
@@ -112,10 +132,10 @@ class _NotificationCardState extends ConsumerState<_NotificationCard> {
     final tokens = context.tokens;
     final item = widget.item;
 
-    return Container(
+    return Container(clipBehavior: context.ui.cardClip, 
       decoration: BoxDecoration(
         color: tokens.surf,
-        border: Border.all(color: tokens.line),
+        border: context.ui.cardBorder(tokens.line),
         borderRadius: BorderRadius.zero,
       ),
       padding: const EdgeInsets.all(14),

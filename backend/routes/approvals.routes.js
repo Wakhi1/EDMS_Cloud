@@ -62,6 +62,14 @@ async function decide(req, res, decision) {
     }
 
     await conn.query('UPDATE workflow_approvals SET decision = ?, comment = ?, decided_at = NOW() WHERE id = ?', [decision, comment || null, approvalId]);
+    // The decision (and its reason) joins the record's comment thread, tagged with the step.
+    await conn.query(
+      `INSERT INTO document_comments (company_id, document_id, user_id, body, kind, workflow_instance_id, workflow_step_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [approval.company_id, approval.document_id, req.user.id,
+       comment && String(comment).trim() ? String(comment).trim().slice(0, 5000) : (decision === 'approved' ? 'Approved' : 'Rejected'),
+       decision === 'approved' ? 'approval' : 'rejection', approval.instance_id, approval.step_id]
+    );
 
     if (decision === 'approved' && approval.requires_signature) {
       const savedSignature = await snapshotSignatureForApproval(conn, approval.id, approval.company_id, req.user.id);

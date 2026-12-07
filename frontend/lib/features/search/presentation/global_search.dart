@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_carbon/flutter_carbon.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -13,6 +14,7 @@ import '../../../core/auth/module_access.dart';
 import '../../../core/navigation/nav_item.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../repository/providers/repository_providers.dart';
 
@@ -246,28 +248,34 @@ class _GlobalSearchFieldState extends ConsumerState<GlobalSearchField> {
       _controller.selection = TextSelection(baseOffset: 0, extentOffset: _controller.text.length);
     });
 
+    // In the (usually dark) Carbon header the idle field is a translucent
+    // ghost over the bar; it turns into a normal light field on focus.
+    final ui = context.ui;
+    final ghost = !widget.inline && !_focus.hasFocus && tokens.bar.computeLuminance() < 0.3;
+    final idleInk = ghost ? tokens.barInk.withValues(alpha: 0.7) : tokens.ink3;
     final field = SizedBox(
-      height: 36,
+      height: widget.inline ? ui.inputHeight.clamp(32, 48) : (ui.d('headerHeight') - 12).clamp(30, 48),
       child: TextField(
         controller: _controller,
         focusNode: _focus,
         autofocus: widget.autofocus,
         onChanged: _onChanged,
-        style: const TextStyle(fontSize: 12.5),
+        style: TextStyle(fontSize: 14, color: ghost ? tokens.barInk : tokens.ink),
         textAlignVertical: TextAlignVertical.center,
         decoration: InputDecoration(
           isDense: true,
           filled: true,
-          fillColor: _focus.hasFocus ? tokens.surf : tokens.surf2,
+          fillColor: ghost ? tokens.barInk.withValues(alpha: 0.10) : (_focus.hasFocus ? tokens.surf : tokens.surf2),
+          hoverColor: ghost ? tokens.barInk.withValues(alpha: 0.16) : null,
           contentPadding: const EdgeInsets.symmetric(horizontal: 10),
           hintText: 'Search records, members, folders, pages…',
-          hintStyle: TextStyle(fontSize: 12.5, color: tokens.ink3),
+          hintStyle: TextStyle(fontSize: 14, color: idleInk),
           prefixIcon: _loading
               ? Padding(
                   padding: const EdgeInsets.all(11),
                   child: SizedBox(width: 13, height: 13, child: CircularProgressIndicator(strokeWidth: 1.6, color: tokens.ink3)),
                 )
-              : Icon(PhosphorIconsRegular.magnifyingGlass, size: 15, color: _focus.hasFocus ? tokens.accD : tokens.ink3),
+              : Icon(ui.carbonIcons ? CarbonIcons.search : PhosphorIconsRegular.magnifyingGlass, size: 16, color: _focus.hasFocus ? tokens.accD : idleInk),
           prefixIconConstraints: const BoxConstraints(minWidth: 34),
           suffixIcon: _controller.text.isNotEmpty
               ? IconButton(
@@ -282,12 +290,12 @@ class _GlobalSearchFieldState extends ConsumerState<GlobalSearchField> {
               : (!widget.inline && !_focus.hasFocus ? const _ShortcutHint() : null),
           suffixIconConstraints: const BoxConstraints(minWidth: 30, minHeight: 20),
           enabledBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.zero,
-            borderSide: BorderSide(color: tokens.line),
+            borderRadius: ui.inputRadius,
+            borderSide: BorderSide(color: ghost ? Colors.transparent : tokens.line),
           ),
           focusedBorder: OutlineInputBorder(
-            borderRadius: BorderRadius.zero,
-            borderSide: BorderSide(color: tokens.accD, width: 1.4),
+            borderRadius: ui.inputRadius,
+            borderSide: BorderSide(color: tokens.acc, width: 2),
           ),
         ),
       ),

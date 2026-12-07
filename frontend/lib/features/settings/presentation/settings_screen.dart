@@ -4,6 +4,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:signature/signature.dart';
 
 import '../../../core/api/api_exception.dart';
@@ -18,7 +19,7 @@ import '../../../core/models/record_index_row.dart';
 import '../../../core/models/system_setting_row.dart';
 import '../../../core/models/watermark_template_row.dart';
 import '../../../core/theme/pspf_tokens.dart';
-import '../../../core/theme/theme_mode_provider.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/utils/hex_color.dart';
 import '../../../core/widgets/compact_controls.dart';
 import '../../../core/widgets/confirm_dialog.dart';
@@ -32,7 +33,10 @@ import '../providers/signature_providers.dart';
 import '../providers/watermark_template_providers.dart';
 import 'widgets/add_index_dialog.dart';
 import 'widgets/add_watermark_template_dialog.dart';
+import 'widgets/appearance_settings_tab.dart';
+import 'widgets/feature_flags_tab.dart';
 import 'widgets/generate_indexes_dialog.dart';
+import 'widgets/license_settings_tab.dart';
 import 'widgets/ocr_scanning_settings_tab.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -44,15 +48,30 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   int _section = 0;
+  bool _readQuery = false;
+
+  /// /settings?section=appearance (the header avatar menu links here).
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_readQuery) return;
+    _readQuery = true;
+    final wanted = GoRouterState.of(context).uri.queryParameters['section'];
+    if (wanted == null) return;
+    final i = _sections.indexWhere((s) => s.$2.toLowerCase() == wanted.toLowerCase());
+    if (i >= 0) _section = i;
+  }
 
   static const _sections = <(IconData, String, String)>[
     (Icons.tune, 'System', 'Behaviour, limits and retention'),
     (Icons.person_outline, 'Profile', 'Your name, email and password'),
-    (Icons.palette_outlined, 'Appearance', 'Theme, density and brand colours'),
+    (Icons.palette_outlined, 'Appearance', 'Design system, layout, corners, sizes, drawers and widgets — applies instantly'),
     (Icons.draw_outlined, 'My signature', 'Used when approving with a signature'),
     (Icons.tag, 'Record numbers', 'Numbers uploads are filed under'),
     (Icons.water_drop_outlined, 'Watermarks', 'Text stamped on downloads'),
     (Icons.document_scanner_outlined, 'OCR & scanning', 'Default OCR engine and the NAPS2 scanner bridge'),
+    (Icons.toggle_on_outlined, 'Feature flags', 'Turn whole modules off for this organisation without affecting the others'),
+    (Icons.verified_user_outlined, 'License', 'Docsecure license, check-ins and renewals'),
   ];
 
   static const _pages = <Widget>[
@@ -63,6 +82,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _IndexingTab(),
     _WatermarksTab(),
     OcrScanningSettingsTab(),
+    FeatureFlagsTab(),
+    LicenseSettingsTab(),
   ];
 
   @override
@@ -71,10 +92,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final wide = MediaQuery.sizeOf(context).width >= 900;
     final (_, title, subtitle) = _sections[_section];
 
-    final nav = Container(
-      decoration: BoxDecoration(
+    final nav = Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
         color: tokens.surf,
-        border: Border.all(color: tokens.line),
+        border: context.ui.cardBorder(tokens.line),
       ),
       child: ListView(
         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -104,10 +125,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
 
-    final content = Container(
-      decoration: BoxDecoration(
+    final content = Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
         color: tokens.surf,
-        border: Border.all(color: tokens.line),
+        border: context.ui.cardBorder(tokens.line),
       ),
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Column(
@@ -122,7 +143,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -258,8 +279,8 @@ class _SystemSettingsTab extends ConsumerWidget {
       data: (all) {
         final rows = all.where((r) => !_kHiddenSettings.contains(r.key)).toList();
         if (rows.isEmpty) return const EmptyState(message: 'No settings found.');
-        return Container(
-          decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+        return Container(clipBehavior: context.ui.cardClip, 
+          decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
           child: ListView.builder(
             itemCount: rows.length,
             itemBuilder: (context, i) {
@@ -449,31 +470,11 @@ class _AppearanceTab extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final mode = ref.watch(themeModeProvider);
     final role = ref.watch(currentUserProvider)?.role;
-
-    return SingleChildScrollView(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('Theme', style: Theme.of(context).textTheme.titleSmall),
-            const SizedBox(height: 8),
-            for (final option in const [(ThemeMode.system, 'Match system'), (ThemeMode.light, 'Light'), (ThemeMode.dark, 'Dark')])
-              RadioListTile<ThemeMode>(
-                value: option.$1,
-                groupValue: mode,
-                onChanged: (v) => ref.read(themeModeProvider.notifier).setMode(v ?? ThemeMode.system),
-                title: Text(option.$2),
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-              ),
-            // Brand colours belong to the deployment's license, so only its own organisation's admins set them.
-            if (role == 'System Administrator' && ref.watch(canManageDeploymentProvider)) ...[const SizedBox(height: 28), const _BrandColorsSection()],
-          ],
-        ),
-      ),
+    // Brand colours belong to the deployment's license, so only its own organisation's admins set them.
+    final canBrand = role == 'System Administrator' && ref.watch(canManageDeploymentProvider);
+    return AppearanceSettingsTab(
+      footer: canBrand ? ConstrainedBox(constraints: const BoxConstraints(maxWidth: 460), child: const _BrandColorsSection()) : null,
     );
   }
 }
@@ -719,11 +720,11 @@ class _SignatureTabState extends ConsumerState<_SignatureTab> {
             if (meta?.hasSignature ?? false) ...[
               Text('Currently saved', style: Theme.of(context).textTheme.labelMedium),
               const SizedBox(height: 8),
-              Container(
+              Container(clipBehavior: context.ui.cardClip, 
                 height: 120,
                 width: 240,
-                decoration: BoxDecoration(
-                  border: Border.all(color: tokens.line),
+                decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+                  border: context.ui.cardBorder(tokens.line),
                   color: Colors.grey.shade100,
                 ),
                 alignment: Alignment.center,
@@ -748,19 +749,19 @@ class _SignatureTabState extends ConsumerState<_SignatureTab> {
             ),
             const SizedBox(height: 12),
             if (_mode == _SignatureMode.draw) ...[
-              Container(
+              Container(clipBehavior: context.ui.cardClip, 
                 height: 160,
-                decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+                decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
                 child: Signature(controller: _controller, backgroundColor: Colors.white),
               ),
               const SizedBox(height: 8),
               OutlinedButton(onPressed: () => _controller.clear(), child: const Text('Clear')),
             ] else ...[
-              Container(
+              Container(clipBehavior: context.ui.cardClip, 
                 height: 160,
                 width: double.infinity,
-                decoration: BoxDecoration(
-                  border: Border.all(color: tokens.line),
+                decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+                  border: context.ui.cardBorder(tokens.line),
                   color: Colors.grey.shade100,
                 ),
                 alignment: Alignment.center,
@@ -948,8 +949,8 @@ class _IndexingTab extends ConsumerWidget {
                 data: (rows) {
                   if (rows.isEmpty) return const EmptyState(message: 'No record numbers yet — generate or add some above.');
                   final available = rows.where((r) => r.status != 'used').length;
-                  return Container(
-                    decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+                  return Container(clipBehavior: context.ui.cardClip, 
+                    decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [

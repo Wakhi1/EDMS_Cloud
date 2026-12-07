@@ -15,15 +15,68 @@ final documentTypesProvider = FutureProvider.autoDispose<List<DocumentTypeRow>>(
 });
 
 class RepositoryFilters {
-  const RepositoryFilters({this.folderId, this.q = '', this.status});
+  const RepositoryFilters({
+    this.folderId,
+    this.q = '',
+    this.status,
+    this.retention,
+    this.clientId,
+    this.departmentId,
+    this.ownerId,
+    this.entityLabel,
+  });
+
+  /// Filters from a link such as /repository?retention=none or
+  /// /repository?clientId=4&label=Client:%20Acme (dashboard drill-downs,
+  /// client/department/person pages).
+  factory RepositoryFilters.fromQuery(Map<String, String> query) {
+    int? id(String key) => int.tryParse(query[key] ?? '');
+    final retention = query['retention'];
+    final status = query['status'];
+    return RepositoryFilters(
+      folderId: id('folderId'),
+      q: query['q'] ?? '',
+      status: status == null || status.isEmpty ? null : status,
+      retention: retention == 'none' || retention == 'any' ? retention : null,
+      clientId: id('clientId'),
+      departmentId: id('departmentId'),
+      ownerId: id('ownerId'),
+      entityLabel: query['label'],
+    );
+  }
 
   final int? folderId;
   final String q;
   final String? status;
 
+  /// 'none' = records without a retention class.
+  final String? retention;
+
+  /// Every record linked to this client / department / owner.
+  final int? clientId;
+  final int? departmentId;
+  final int? ownerId;
+
+  /// How the entity filter reads on screen, e.g. "Client: Acme Ltd".
+  final String? entityLabel;
+
+  bool get hasDrillDown => retention != null || clientId != null || departmentId != null || ownerId != null;
+
   RepositoryFilters copyWith({int? Function()? folderId, String? q, String? Function()? status}) {
-    return RepositoryFilters(folderId: folderId != null ? folderId() : this.folderId, q: q ?? this.q, status: status != null ? status() : this.status);
+    return RepositoryFilters(
+      folderId: folderId != null ? folderId() : this.folderId,
+      q: q ?? this.q,
+      status: status != null ? status() : this.status,
+      retention: retention,
+      clientId: clientId,
+      departmentId: departmentId,
+      ownerId: ownerId,
+      entityLabel: entityLabel,
+    );
   }
+
+  /// Same folder / search / status, drill-down filters removed.
+  RepositoryFilters withoutDrillDown() => RepositoryFilters(folderId: folderId, q: q, status: status);
 }
 
 final repositoryFiltersProvider = StateProvider<RepositoryFilters>((ref) => const RepositoryFilters());
@@ -38,7 +91,17 @@ final repositoryRecycleBinProvider = StateProvider<bool>((ref) => false);
 final repositoryDocumentsProvider = FutureProvider.autoDispose<List<DocumentRecord>>((ref) {
   final filters = ref.watch(repositoryFiltersProvider);
   final recycleBin = ref.watch(repositoryRecycleBinProvider);
-  return ref.watch(documentsApiProvider).search(q: filters.q, folderId: filters.folderId, status: recycleBin ? 'archived' : filters.status);
+  return ref.watch(documentsApiProvider).search(
+    q: filters.q,
+    folderId: filters.folderId,
+    status: recycleBin ? 'archived' : filters.status,
+    retention: recycleBin ? null : filters.retention,
+    clientId: filters.clientId,
+    departmentId: filters.departmentId,
+    ownerId: filters.ownerId,
+    // Drill-downs are worklists: show all of them, not the first page.
+    limit: filters.hasDrillDown ? 1000 : null,
+  );
 });
 
 /// The focused record (last clicked) — what the details panel describes.

@@ -24,6 +24,8 @@ const { requireModuleAccess } = require('../middleware/rbac.middleware');
 const upload = require('../middleware/upload.middleware');
 const { logAudit } = require('../services/audit.service');
 const aclService = require('../services/acl.service');
+const access = require('../services/access.service');
+const { invalidate } = require('../services/cache.service');
 const { envelopeDecryptFile, sha256 } = require('../services/crypto.service');
 const storageService = require('../services/storage/storage.service');
 const ocrService = require('../services/ocr.service');
@@ -41,14 +43,25 @@ const router = express.Router();
 router.use(authenticate);
 
 /**
- * GET /api/documents?query=&folder=&department=&status=&type=
+ * GET /api/documents?q=&folderId=&departmentId=&clientId=&ownerId=&retention=none|any&status=&documentTypeId=&limit=
  * Mirrors the repository/search screens: full text, member number,
- * claim reference, folder and department filters.
+ * claim reference, folder filters, plus every entity a record links to —
+ * department, client (CRM) and owner/creator — so a department, client or
+ * person page can list all of its records. retention=none lists records
+ * with no retention class (the dashboard's "needs a class" drill-down).
+ * Restricted to the caller's data scope (own / department / company).
  */
 router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res) => {
-  const { q, folderId, departmentId, status, documentTypeId, captureBatchId } = req.query;
+  const { q, folderId, departmentId, clientId, ownerId, retention, status, documentTypeId, captureBatchId } = req.query;
+  const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 1000);
   const clauses = ['d.company_id = ?'];
   const params = [req.user.companyId];
+  const scope = await access.documentScopeClause(req.user);
+  if (scope) { clauses.push(scope.sql); params.push(...scope.params); }
+  if (clientId) { clauses.push('d.client_id = ?'); params.push(clientId); }
+  if (ownerId) { clauses.push('(d.owner_id = ? OR d.created_by = ?)'); params.push(ownerId, ownerId); }
+  if (retention === 'none') clauses.push('d.retention_class_id IS NULL');
+  if (retention === 'any') clauses.push('d.retention_class_id IS NOT NULL');
 
   if (q) {
     clauses.push(
@@ -65,6 +78,7 @@ router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res)
   // from every default/search listing unless a caller explicitly asks for
   // status='archived' (the recycle bin view itself).
   if (status) { clauses.push('d.status = ?'); params.push(status); }
+  else if (retention === 'none') { clauses.push("d.status NOT IN ('archived', 'disposed')"); }
   else { clauses.push("d.status != 'archived'"); }
   if (documentTypeId) { clauses.push('d.document_type_id = ?'); params.push(documentTypeId); }
   if (captureBatchId) {
@@ -81,17 +95,21 @@ router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res)
             d.member_name, d.created_at, d.updated_at,
             dt.name AS document_type, dep.name AS department, f.path AS folder_path,
             v.version_no AS current_version_no, u.full_name AS owner_name,
-            v.mime_type, v.file_name, v.size_bytes, v.page_count, v.page_count_estimated, dso.provider AS storage_provider
+            v.mime_type, v.file_name, v.size_bytes, v.page_count, v.page_count_estimated, dso.provider AS storage_provider,
+            d.retention_class_id, rc.name AS retention_class_name, d.retention_due_at,
+            d.department_id, d.owner_id, d.client_id, cl.name AS client_name
      FROM documents d
      JOIN document_types dt ON dt.id = d.document_type_id
      LEFT JOIN departments dep ON dep.id = d.department_id
+     LEFT JOIN retention_classes rc ON rc.id = d.retention_class_id
+     LEFT JOIN crm_clients cl ON cl.id = d.client_id
      JOIN folders f ON f.id = d.folder_id
      LEFT JOIN document_versions v ON v.id = d.current_version_id
      LEFT JOIN document_storage_objects dso ON dso.id = v.storage_object_id
      JOIN users u ON u.id = d.owner_id
      ${where}
      ORDER BY d.created_at DESC
-     LIMIT 200`,
+     LIMIT ${limit}`,
     params
   );
   const accessible = await aclService.filterAccessible(req.user.id, req.user.role, 'document', rows);
@@ -103,7 +121,7 @@ router.get('/:id', requireModuleAccess('viewer'), asyncHandler(async (req, res) 
   const [rows] = await pool.query(
     `SELECT d.*, dt.name AS document_type, f.path AS folder_path, u.full_name AS owner_name, dep.name AS department,
             v.page_count, v.page_count_estimated, v.file_name, v.mime_type, v.size_bytes, v.version_no AS current_version_no,
-            rc.name AS retention_class_name, dso.provider AS storage_provider
+            rc.name AS retention_class_name, dso.provider AS storage_provider, cl.name AS client_name
      FROM documents d
      JOIN document_types dt ON dt.id = d.document_type_id
      JOIN folders f ON f.id = d.folder_id
@@ -112,16 +130,18 @@ router.get('/:id', requireModuleAccess('viewer'), asyncHandler(async (req, res) 
      LEFT JOIN retention_classes rc ON rc.id = d.retention_class_id
      LEFT JOIN document_versions v ON v.id = d.current_version_id
      LEFT JOIN document_storage_objects dso ON dso.id = v.storage_object_id
+     LEFT JOIN crm_clients cl ON cl.id = d.client_id
      WHERE d.id = ?`,
     [req.params.id]
   );
   if (!rows[0]) return fail(res, 'Record not found', 404);
-  if (!await aclService.hasAccess(req.user.id, req.user.role, 'document', rows[0].id, 'view')) {
+  const capabilities = await aclService.effectiveCapabilities(req.user, rows[0].id);
+  if (!capabilities.includes('view')) {
     return fail(res, 'You do not have access to this record', 403);
   }
 
   await logAudit({ userId: req.user.id, action: 'View', recordType: 'document', recordId: req.params.id, ip: req.ip });
-  return ok(res, rows[0]);
+  return ok(res, { ...rows[0], capabilities });
 }));
 
 /**
@@ -144,7 +164,7 @@ router.get('/:id', requireModuleAccess('viewer'), asyncHandler(async (req, res) 
  */
 router.post(
   '/',
-  requireModuleAccess('capture', true),
+  requireModuleAccess('capture', 'create'),
   upload.single('file'),
   [
     body('recordIndexId').isInt(),
@@ -160,8 +180,12 @@ router.post(
     const {
       recordIndexId, title, documentTypeId, folderId, departmentId,
       memberNumber, memberName, classification, retentionClassId,
-      storageProviderId, storagePrefix, allowDuplicate,
+      storageProviderId, storagePrefix, allowDuplicate, clientId,
     } = req.body;
+    if (clientId) {
+      const foreignClient = await firstForeignReference(req.user.companyId, { crm_clients: clientId });
+      if (foreignClient) return fail(res, unknownReferenceMessage(foreignClient), 422);
+    }
 
     if (storageProviderId && !storageService.providers[storageProviderId]) {
       return fail(res, `"${storageProviderId}" is not a known storage provider`, 400);
@@ -195,10 +219,13 @@ router.post(
         allowDuplicate: allowDuplicate === true || allowDuplicate === 'true',
       });
       await linkIndexToDocument(claimedIndex.id, result.id);
+      if (clientId) await pool.query('UPDATE documents SET client_id = ? WHERE id = ?', [Number(clientId), result.id]);
+      invalidate(`dash:${req.user.companyId}`);
 
-      // Auto-route into a matching workflow, if one's configured — never
-      // let a routing failure undo a registration that already succeeded.
-      autoTriggerWorkflow({
+      // Auto-route into a matching workflow, if one's configured (and the
+      // workflow module is on) — never let a routing failure undo a
+      // registration that already succeeded.
+      if (await access.isModuleEnabled(req.user.companyId, 'workflow')) autoTriggerWorkflow({
         documentId: result.id, documentTypeId: Number(documentTypeId), folderId: Number(folderId), ip: req.ip,
       }).catch((err) => logger.error('Auto-trigger workflow failed', { error: err.message, documentId: result.id }));
 
@@ -265,9 +292,13 @@ router.get('/:id/content', requireModuleAccess('viewer'), asyncHandler(async (re
   );
   const row = rows[0];
   if (!row) return fail(res, 'Record or content not found', 404);
-  if (!await aclService.hasAccess(req.user.id, req.user.role, 'document', req.params.id, 'view')) {
-    return fail(res, 'You do not have access to this record', 403);
-  }
+  // ?download=1 saves a copy (needs the download capability); otherwise
+  // the bytes are for the in-app viewer (needs preview).
+  const wantsDownload = req.query.download === '1' || req.query.download === 'true';
+  const caps = await aclService.effectiveCapabilities(req.user, req.params.id);
+  if (!caps.includes('view')) return fail(res, 'You do not have access to this record', 403);
+  if (wantsDownload && !caps.includes('download')) return fail(res, 'You are not permitted to download this record', 403);
+  if (!wantsDownload && !caps.includes('preview')) return fail(res, 'You are not permitted to preview this record', 403);
 
   const reasonRequired = await getSettingBool('confidential_reason_required', true);
   if (row.classification === 'confidential' && reasonRequired && !req.query.reason) {
@@ -299,12 +330,13 @@ router.get('/:id/content', requireModuleAccess('viewer'), asyncHandler(async (re
   }
 
   await logAudit({
-    userId: req.user.id, action: 'Download', recordType: 'document', recordId: req.params.id,
+    userId: req.user.id, action: wantsDownload ? 'Download' : 'View', recordType: 'document', recordId: req.params.id,
     detail: row.classification === 'confidential' && req.query.reason ? `Reason: ${req.query.reason}` : null, ip: req.ip,
   });
 
   res.setHeader('Content-Type', row.mime_type);
-  res.setHeader('Content-Disposition', `inline; filename="${row.file_name}"`);
+  res.setHeader('Content-Disposition', `${wantsDownload ? 'attachment' : 'inline'}; filename="${row.file_name}"`);
+  res.setHeader('Cache-Control', 'private, no-store');
   return res.send(plaintext);
 }));
 
@@ -343,16 +375,27 @@ router.put(
 
     const [[doc]] = await pool.query('SELECT id, folder_id FROM documents WHERE id = ?', [req.params.id]);
     if (!doc) return fail(res, 'Record not found', 404);
-    if (!await aclService.hasAccess(req.user.id, req.user.role, 'document', doc.id, 'edit')) {
+    const caps = await aclService.effectiveCapabilities(req.user, doc.id);
+    if (!caps.includes('edit')) {
       return fail(res, 'You do not have access to this record', 403);
     }
 
-    const { title, documentTypeId, folderId, departmentId, memberNumber, memberName, classification, retentionClassId, watermarkMode } = req.body;
+    const { title, documentTypeId, folderId, departmentId, memberNumber, memberName, classification, retentionClassId, watermarkMode, clientId } = req.body;
+    if (folderId && Number(folderId) !== doc.folder_id && !caps.includes('move')) {
+      return fail(res, 'You are not permitted to move this record', 403);
+    }
+    // clientId / departmentId: a number links, explicit null unlinks, omitted leaves it.
+    const has = (k) => Object.prototype.hasOwnProperty.call(req.body, k);
+    const clearClient = has('clientId') && clientId === null;
+    const clearDepartment = has('departmentId') && departmentId === null;
+    // retentionClassId: a number assigns/changes the class, an explicit null
+    // removes it, omitted leaves it alone.
+    const clearRetention = Object.prototype.hasOwnProperty.call(req.body, 'retentionClassId') && retentionClassId === null;
     if (watermarkMode !== undefined && !['inherit', 'on', 'off'].includes(watermarkMode)) {
       return fail(res, 'watermarkMode must be one of inherit, on, off', 422);
     }
     const foreign = await firstForeignReference(req.user.companyId, {
-      folders: folderId, document_types: documentTypeId, departments: departmentId, retention_classes: retentionClassId,
+      folders: folderId, document_types: documentTypeId, departments: departmentId, retention_classes: retentionClassId, crm_clients: clientId,
     });
     if (foreign) return fail(res, unknownReferenceMessage(foreign), 422);
 
@@ -379,17 +422,142 @@ router.put(
       [title || null, documentTypeId || null, folderId || null, departmentId || null,
        memberNumber || null, memberName || null, classification || null, retentionClassId || null, watermarkMode || null, req.params.id]
     );
+    if (retentionClassId || clearRetention) {
+      await applyRetentionClass(req.params.id, clearRetention ? null : Number(retentionClassId));
+    }
+    if (clientId || clearClient) {
+      await pool.query('UPDATE documents SET client_id = ? WHERE id = ?', [clearClient ? null : Number(clientId), req.params.id]);
+    }
+    if (clearDepartment) await pool.query('UPDATE documents SET department_id = NULL WHERE id = ?', [req.params.id]);
+    invalidate(`dash:${req.user.companyId}`);
     await logAudit({ userId: req.user.id, action: 'Edit', recordType: 'document', recordId: req.params.id, ip: req.ip });
     return ok(res, null, 'Record updated');
   })
 );
 
+/**
+ * Sets (or clears, with null) a record's retention class and keeps its
+ * disposal date consistent: if the record's retention clock has already
+ * started (declared final, or a capture-triggered class) the due date is
+ * recomputed from that same start under the new class's period; a record
+ * whose clock hasn't started just gets the class, and its date is set when
+ * it is declared final.
+ */
+async function applyRetentionClass(documentId, retentionClassId) {
+  if (retentionClassId === null) {
+    await pool.query('UPDATE documents SET retention_class_id = NULL, retention_due_at = NULL WHERE id = ?', [documentId]);
+    return;
+  }
+  await pool.query(
+    `UPDATE documents d JOIN retention_classes rc ON rc.id = ?
+        SET d.retention_class_id = rc.id,
+            d.retention_due_at = CASE WHEN d.retention_start_at IS NULL THEN d.retention_due_at
+                                      ELSE DATE_ADD(d.retention_start_at, INTERVAL rc.retention_years YEAR) END
+      WHERE d.id = ?`,
+    [retentionClassId, documentId]
+  );
+}
+
+/**
+ * POST /api/documents/bulk/retention-class — { documentIds: [..], retentionClassId: id | null }
+ * Assigns one retention class to many records at once (Repository's "Set
+ * retention class…" on a multi-selection). Records the caller can't edit,
+ * or that are already disposed, are skipped and reported back.
+ */
+router.post(
+  '/bulk/retention-class',
+  requireModuleAccess('repository', true),
+  [
+    body('documentIds').isArray({ min: 1, max: 1000 }),
+    body('documentIds.*').isInt({ min: 1 }),
+    body('retentionClassId').custom((v) => v === null || Number.isInteger(Number(v))),
+  ],
+  asyncHandler(async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
+
+    const classId = req.body.retentionClassId === null ? null : Number(req.body.retentionClassId);
+    let className = 'none';
+    if (classId !== null) {
+      const foreign = await firstForeignReference(req.user.companyId, { retention_classes: classId });
+      if (foreign) return fail(res, unknownReferenceMessage(foreign), 422);
+      const [[rc]] = await pool.query('SELECT name FROM retention_classes WHERE id = ?', [classId]);
+      className = rc ? rc.name : String(classId);
+    }
+
+    const ids = [...new Set(req.body.documentIds.map(Number))];
+    const [docs] = await pool.query(
+      'SELECT id, record_no, status FROM documents WHERE company_id = ? AND id IN (?)',
+      [req.user.companyId, ids]
+    );
+    let updated = 0;
+    const skipped = [];
+    for (const doc of docs) {
+      // eslint-disable-next-line no-await-in-loop
+      if (doc.status === 'disposed' || !await aclService.hasAccess(req.user.id, req.user.role, 'document', doc.id, 'edit')) {
+        skipped.push(doc.record_no);
+        continue;
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await applyRetentionClass(doc.id, classId);
+      // eslint-disable-next-line no-await-in-loop
+      await logAudit({
+        userId: req.user.id, action: 'Edit', recordType: 'document', recordId: doc.id,
+        detail: `${doc.record_no} retention class set to ${className}`, ip: req.ip,
+      });
+      updated += 1;
+    }
+    return ok(res, { updated, skipped, missing: ids.length - docs.length }, `${updated} record(s) updated`);
+  })
+);
+
+/**
+ * POST /api/documents/bulk/link — { documentIds: [..], clientId?: id | null, departmentId?: id | null }
+ * Links many records to a client (CRM) and/or department at once; an
+ * explicit null unlinks, an omitted key leaves that link alone. Records the
+ * caller can't edit are skipped and reported back.
+ */
+router.post(
+  '/bulk/link',
+  requireModuleAccess('repository', 'edit'),
+  [body('documentIds').isArray({ min: 1, max: 1000 }), body('documentIds.*').isInt({ min: 1 })],
+  asyncHandler(async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
+    const has = (k) => Object.prototype.hasOwnProperty.call(req.body, k);
+    if (!has('clientId') && !has('departmentId')) return fail(res, 'Nothing to link: pass clientId and/or departmentId', 422);
+    const { clientId, departmentId } = req.body;
+    const foreign = await firstForeignReference(req.user.companyId, { crm_clients: clientId, departments: departmentId });
+    if (foreign) return fail(res, unknownReferenceMessage(foreign), 422);
+
+    const ids = [...new Set(req.body.documentIds.map(Number))];
+    const [docs] = await pool.query('SELECT id, record_no FROM documents WHERE company_id = ? AND id IN (?)', [req.user.companyId, ids]);
+    let updated = 0;
+    const skipped = [];
+    for (const doc of docs) {
+      // eslint-disable-next-line no-await-in-loop
+      if (!(await aclService.effectiveCapabilities(req.user, doc.id)).includes('edit')) { skipped.push(doc.record_no); continue; }
+      const sets = [];
+      const vals = [];
+      if (has('clientId')) { sets.push('client_id = ?'); vals.push(clientId === null ? null : Number(clientId)); }
+      if (has('departmentId')) { sets.push('department_id = ?'); vals.push(departmentId === null ? null : Number(departmentId)); }
+      // eslint-disable-next-line no-await-in-loop
+      await pool.query(`UPDATE documents SET ${sets.join(', ')} WHERE id = ?`, [...vals, doc.id]);
+      // eslint-disable-next-line no-await-in-loop
+      await logAudit({ userId: req.user.id, action: 'Edit', recordType: 'document', recordId: doc.id, detail: `${doc.record_no} links updated`, ip: req.ip });
+      updated += 1;
+    }
+    invalidate(`dash:${req.user.companyId}`);
+    return ok(res, { updated, skipped, missing: ids.length - docs.length }, `${updated} record(s) updated`);
+  })
+);
+
 /** DELETE /api/documents/:id — archives (records-integrity: never hard-deletes a registered document). */
-router.delete('/:id', requireModuleAccess('repository', true), asyncHandler(async (req, res) => {
+router.delete('/:id', requireModuleAccess('repository', 'delete'), asyncHandler(async (req, res) => {
   const [[doc]] = await pool.query('SELECT id, record_no, status FROM documents WHERE id = ?', [req.params.id]);
   if (!doc) return fail(res, 'Record not found', 404);
-  if (!await aclService.hasAccess(req.user.id, req.user.role, 'document', doc.id, 'edit')) {
-    return fail(res, 'You do not have access to this record', 403);
+  if (!(await aclService.effectiveCapabilities(req.user, doc.id)).includes('delete')) {
+    return fail(res, 'You are not permitted to delete this record', 403);
   }
   if (doc.status === 'disposed') return fail(res, 'Record is already disposed', 409);
 
@@ -405,7 +573,7 @@ router.delete('/:id', requireModuleAccess('repository', true), asyncHandler(asyn
  * SQL DELETE, records-integrity: nothing registered here is ever truly
  * erased, only marked disposed (and excluded from every normal listing).
  */
-router.post('/recycle-bin/empty', requireModuleAccess('repository', true), asyncHandler(async (req, res) => {
+router.post('/recycle-bin/empty', requireModuleAccess('repository', 'delete'), asyncHandler(async (req, res) => {
   const [docs] = await pool.query(`SELECT id, record_no FROM documents WHERE status = 'archived' AND company_id = ?`, [req.user.companyId]);
   let disposed = 0;
   for (const doc of docs) {

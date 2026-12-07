@@ -3,11 +3,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/widgets/stat_grid.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/document_version_row.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/utils/mime_type.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
@@ -50,7 +52,7 @@ class VersionsScreen extends ConsumerWidget {
     final versionsAsync = ref.watch(documentVersionsProvider(id));
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -76,6 +78,24 @@ class VersionsScreen extends ConsumerWidget {
                 child: const Text('Back to record'),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final v = versionsAsync.valueOrNull;
+              final bytes = v?.fold<int>(0, (s, x) => s + (x.sizeBytes ?? 0));
+              final current = v?.where((x) => x.isCurrent).firstOrNull;
+              String size(int? b) => b == null ? '…' : b < 1 << 20 ? '${(b / 1024).toStringAsFixed(0)} KB' : '${(b / (1 << 20)).toStringAsFixed(1)} MB';
+              return StatGrid(
+                items: [
+                  StatItem(Icons.layers_outlined, 'Versions', v == null ? '…' : '${v.length}'),
+                  StatItem(Icons.star_outline, 'Current', current == null ? '—' : 'v${current.versionNo}', color: context.tokens.ok),
+                  StatItem(Icons.people_outline, 'Contributors', v == null ? '…' : '${v.map((x) => x.createdBy).whereType<String>().toSet().length}'),
+                  StatItem(Icons.sd_storage_outlined, 'All versions', size(bytes)),
+                  StatItem(Icons.update, 'Last change', current?.createdAt?.split('T').first ?? '—'),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 14),
           Expanded(
@@ -191,8 +211,8 @@ class _VersionRowState extends ConsumerState<_VersionRow> {
     final v = widget.version;
     final sizeKb = v.sizeBytes != null ? '${(v.sizeBytes! / 1024).toStringAsFixed(1)} KB' : '—';
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       padding: const EdgeInsets.all(12),
       child: Row(
         children: [

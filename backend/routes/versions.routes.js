@@ -36,11 +36,11 @@ router.get('/document/:documentId', requireModuleAccess('versions'), asyncHandle
 }));
 
 /** POST /api/versions/document/:documentId — upload a new version. */
-router.post('/document/:documentId', requireModuleAccess('versions', true), upload.single('file'), asyncHandler(async (req, res) => {
+router.post('/document/:documentId', requireModuleAccess('versions', 'create'), upload.single('file'), asyncHandler(async (req, res) => {
   const documentId = req.params.documentId;
   if (!req.file) return fail(res, 'A file is required', 400);
-  if (!await aclService.hasAccess(req.user.id, req.user.role, 'document', documentId, 'edit')) {
-    return fail(res, 'You do not have access to this record', 403);
+  if (!(await aclService.effectiveCapabilities(req.user, documentId)).includes('upload_version')) {
+    return fail(res, 'You are not permitted to upload a new version of this record', 403);
   }
 
   const ocrResult = await ocrService.extractText(req.file.buffer, req.file.mimetype, req.file.originalname);

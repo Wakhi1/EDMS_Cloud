@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/access/access.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/auth/auth_providers.dart';
@@ -11,9 +12,11 @@ import '../../../core/models/permission_matrix_cell.dart';
 import '../../../core/models/role_row.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/result_dialog.dart';
+import '../../../core/widgets/stat_grid.dart';
 import '../../users/providers/users_providers.dart';
 import '../providers/permissions_providers.dart';
 import 'create_role_dialog.dart';
@@ -26,19 +29,38 @@ class PermissionsHomeScreen extends ConsumerWidget {
     final matrixAsync = ref.watch(permissionMatrixProvider);
     final rolesAsync = ref.watch(rolesProvider);
     final roles = rolesAsync.valueOrNull ?? const <RoleRow>[];
+    final requests = ref.watch(accessRequestsQueueProvider).valueOrNull;
+    final access = ref.watch(accessProvider);
+    final tokens = context.tokens;
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Administration / Folder & Document Access', style: Theme.of(context).textTheme.titleMedium),
+          Text('Folder & Document Access', style: Theme.of(context).textTheme.titleLarge),
+          Text('Roles, what each may do in every module, and who can open which records', style: TextStyle(fontSize: 12, color: tokens.ink2)),
+          const SizedBox(height: 14),
+          StatGrid(
+            items: [
+              StatItem(Icons.badge_outlined, 'Roles', rolesAsync.hasValue ? '${roles.length}' : '…'),
+              StatItem(Icons.people_outline, 'People in roles', rolesAsync.hasValue ? '${roles.fold<int>(0, (s, r) => s + r.userCount)}' : '…'),
+              StatItem(Icons.inbox_outlined, 'Pending requests', requests == null ? '—' : '${requests.length}', color: (requests?.isNotEmpty ?? false) ? tokens.warn : null),
+              StatItem(Icons.visibility_off_outlined, 'Own-records roles', '${roles.where((r) => r.dataScope == 'own').length}'),
+              StatItem(Icons.admin_panel_settings_outlined, 'Roles that configure', '${roles.where((r) => r.configScope != 'none' || r.name == 'System Administrator').length}'),
+              StatItem(Icons.toggle_off_outlined, 'Modules off', '${access.disabledModules.length}', color: access.disabledModules.isEmpty ? null : tokens.ink3),
+            ],
+          ),
           const SizedBox(height: 18),
           const _RolesSection(),
           const SizedBox(height: 24),
           const _AccessRequestsSection(),
           const SizedBox(height: 24),
-          Text('ROLE × MODULE PERMISSION MATRIX', style: Theme.of(context).textTheme.labelSmall),
+          Text('ROLE PERMISSIONS & SCOPES', style: Theme.of(context).textTheme.labelSmall),
+          Text(
+            'Pick a role. Each module has six actions; Export covers downloading and printing. Record-level access (folder & document grants) narrows this further.',
+            style: TextStyle(fontSize: 11.5, color: tokens.ink2),
+          ),
           const SizedBox(height: 10),
           matrixAsync.when(
             loading: () => const Padding(padding: EdgeInsets.all(12), child: LinearProgressIndicator()),
@@ -51,7 +73,7 @@ class PermissionsHomeScreen extends ConsumerWidget {
                 child: Text('$e', style: TextStyle(color: context.tokens.bad)),
               );
             },
-            data: (cells) => _MatrixGrid(cells: cells, roles: roles),
+            data: (cells) => _RoleMatrix(cells: cells, roles: roles),
           ),
           const SizedBox(height: 28),
           _TargetPickerHint(),
@@ -127,8 +149,8 @@ class _RolesSection extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
     final rolesAsync = ref.watch(rolesProvider);
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -139,6 +161,8 @@ class _RolesSection extends ConsumerWidget {
               children: [
                 Text('ROLES', style: textTheme.labelSmall),
                 const Spacer(),
+                const CollectionViewToggle(page: 'roles'),
+                const SizedBox(width: 8),
                 TextButton(onPressed: () => _create(context, ref), child: const Text('+ New')),
               ],
             ),
@@ -151,6 +175,39 @@ class _RolesSection extends ConsumerWidget {
             ),
             data: (rows) {
               if (rows.isEmpty) return const Padding(padding: EdgeInsets.all(12), child: Text('No roles defined.'));
+              List<Widget> scopeChips(RoleRow r) => [
+                TagChip('Sees: ${kDataScopeLabels[r.name == 'System Administrator' ? 'company' : r.dataScope]?.$1 ?? r.dataScope}', color: tokens.accD, icon: Icons.visibility_outlined),
+                TagChip(
+                  'Configures: ${kConfigScopeLabels[r.name == 'System Administrator' ? 'company' : r.configScope]?.$1 ?? r.configScope}',
+                  color: tokens.acc2,
+                  icon: Icons.tune,
+                ),
+                TagChip('${r.userCount} user${r.userCount == 1 ? '' : 's'}', icon: Icons.person_outline),
+              ];
+              if (ref.watch(collectionViewProvider('roles')) == CollectionView.grid) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                  child: EntityGrid(
+                    shrinkWrap: true,
+                    tileHeight: 150,
+                    children: [
+                      for (final r in rows)
+                        EntityCard(
+                          leading: Icon(Icons.badge_outlined, color: tokens.accD),
+                          title: r.name,
+                          subtitle: r.description ?? (r.isSystemRole ? 'Built-in role' : 'Custom role'),
+                          accent: r.isSystemRole ? tokens.accD : tokens.acc2,
+                          badges: [...scopeChips(r), if (r.mfaRequired) TagChip('MFA', color: tokens.warn, icon: Icons.lock_outline)],
+                          actions: [
+                            IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _edit(context, ref, r)),
+                            if (!r.isSystemRole)
+                              IconButton(tooltip: 'Delete', icon: Icon(Icons.delete_outline, size: 18, color: tokens.bad), onPressed: () => _delete(context, ref, r)),
+                          ],
+                        ),
+                    ],
+                  ),
+                );
+              }
               return Column(
                 children: [
                   for (final r in rows)
@@ -171,6 +228,8 @@ class _RolesSection extends ConsumerWidget {
                                   ],
                                 ),
                                 if (r.description != null) Text(r.description!, style: TextStyle(fontSize: 11.5, color: tokens.ink2)),
+                                const SizedBox(height: 4),
+                                Wrap(spacing: 6, runSpacing: 4, children: scopeChips(r)),
                               ],
                             ),
                           ),
@@ -233,8 +292,8 @@ class _AccessRequestsSection extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
     final queueAsync = ref.watch(accessRequestsQueueProvider);
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -319,107 +378,213 @@ class _TargetPickerHint extends StatelessWidget {
   }
 }
 
-class _MatrixGrid extends StatelessWidget {
-  const _MatrixGrid({required this.cells, required this.roles});
+/// Per-role permission editor: pick a role, then every module (grouped)
+/// against the six actions — View, Create, Edit, Delete, Export/download,
+/// Configure. Ticking any action also grants View (the server enforces
+/// the same rule). Modules a company has switched off are marked.
+class _RoleMatrix extends ConsumerStatefulWidget {
+  const _RoleMatrix({required this.cells, required this.roles});
 
   final List<PermissionMatrixCell> cells;
   final List<RoleRow> roles;
 
-  PermissionMatrixCell _cellFor(int roleId, String module) {
-    return cells.firstWhere(
-      (c) => c.roleId == roleId && c.module == module,
-      orElse: () => PermissionMatrixCell(roleId: roleId, module: module, canView: false, canEdit: false),
-    );
+  @override
+  ConsumerState<_RoleMatrix> createState() => _RoleMatrixState();
+}
+
+class _RoleMatrixState extends ConsumerState<_RoleMatrix> {
+  int? _roleId;
+  final _busy = <String>{};
+
+  PermissionMatrixCell _cell(int roleId, String module) => widget.cells.firstWhere(
+    (c) => c.roleId == roleId && c.module == module,
+    orElse: () => PermissionMatrixCell(roleId: roleId, module: module, canView: false, canEdit: false),
+  );
+
+  static Map<String, bool> _actionsOf(PermissionMatrixCell c) => {
+    'view': c.canView,
+    'create': c.canCreate,
+    'edit': c.canEdit,
+    'delete': c.canDelete,
+    'export': c.canExport,
+    'configure': c.canConfigure,
+  };
+
+  Future<void> _save(RoleRow role, String module, Map<String, bool> actions) async {
+    final me = ref.read(currentUserProvider);
+    if (me?.roleId == role.id && module == 'permissions' && !(actions['view'] ?? false)) {
+      final ok = await ConfirmDialog.show(
+        context,
+        title: 'Remove your own access to Folder & document access?',
+        body: 'You are changing your own role (${role.name}).',
+        note: 'You will no longer open folder/document access screens. This matrix stays available to System Administrators.',
+        okLabel: 'Remove my own access',
+        danger: true,
+      );
+      if (ok == null) return;
+    }
+    // Any action implies view.
+    if (actions.entries.any((e) => e.key != 'view' && e.value)) actions['view'] = true;
+    setState(() => _busy.add(module));
+    try {
+      await ref.read(accessApiProvider).updateMatrixCell(roleId: role.id, module: module, actions: actions);
+      ref.invalidate(permissionMatrixProvider);
+      ref.invalidate(myAccessProvider);
+    } on ApiException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    } finally {
+      if (mounted) setState(() => _busy.remove(module));
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    // Every column needs an explicit width — inside a horizontally-scrolling
-    // SingleChildScrollView the Table has unbounded width to flex against,
-    // so any column without a FixedColumnWidth collapses toward zero and
-    // its Text content wraps character-by-character instead of rendering.
-    final columnWidths = <int, TableColumnWidth>{
-      0: const FixedColumnWidth(150),
-      for (var i = 0; i < kPermissionModules.length; i++) i + 1: const FixedColumnWidth(120),
-    };
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Table(
-        border: TableBorder.all(color: tokens.line),
-        defaultVerticalAlignment: TableCellVerticalAlignment.middle,
-        columnWidths: columnWidths,
+    final roles = widget.roles;
+    if (roles.isEmpty) return const EmptyState(message: 'No roles defined.');
+    final role = roles.firstWhere((r) => r.id == _roleId, orElse: () => roles.first);
+    final meta = ref.watch(accessMetaProvider).valueOrNull;
+    final access = ref.watch(accessProvider);
+    final actions = meta?.actions ?? kActionLabels.keys.toList();
+    final modules = meta?.modules ?? [for (final m in kPermissionModules) (key: m, label: m, group: 'Modules')];
+    final groups = <String, List<({String key, String label, String group})>>{};
+    for (final m in modules) {
+      groups.putIfAbsent(m.group, () => []).add(m);
+    }
+    final isAdminRole = role.name == 'System Administrator';
+
+    return Container(
+      clipBehavior: context.ui.cardClip,
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TableRow(
-            decoration: BoxDecoration(color: tokens.surf2),
-            children: [
-              const Padding(padding: EdgeInsets.all(8), child: Text('Role', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
-              for (final module in kPermissionModules)
-                Padding(
-                  padding: const EdgeInsets.all(8),
-                  child: Text(module, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12), softWrap: false, overflow: TextOverflow.ellipsis),
-                ),
-            ],
-          ),
-          for (final role in roles)
-            TableRow(
+          Padding(
+            padding: const EdgeInsets.all(10),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Padding(padding: const EdgeInsets.all(8), child: Text(role.name, style: const TextStyle(fontSize: 12.5))),
-                for (final module in kPermissionModules)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: _MatrixCell(cell: _cellFor(role.id, module)),
+                for (final r in roles)
+                  ChoiceChip(
+                    label: Text(r.name),
+                    selected: r.id == role.id,
+                    onSelected: (_) => setState(() => _roleId = r.id),
                   ),
               ],
             ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+            child: _RoleScopeEditor(role: role),
+          ),
+          if (isAdminRole)
+            Container(
+              padding: const EdgeInsets.all(10),
+              color: tokens.info.withValues(alpha: 0.08),
+              child: Text(
+                'System Administrator always has every action (it can never lock itself out). Feature flags still apply.',
+                style: TextStyle(fontSize: 11.5, color: tokens.ink2),
+              ),
+            ),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 760),
+              child: Table(
+                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                columnWidths: {0: const FixedColumnWidth(280), for (var i = 0; i < actions.length; i++) i + 1: const FixedColumnWidth(88), actions.length + 1: const FixedColumnWidth(70)},
+                border: TableBorder(horizontalInside: BorderSide(color: tokens.line), top: BorderSide(color: tokens.line)),
+                children: [
+                  TableRow(
+                    decoration: BoxDecoration(color: tokens.surf2),
+                    children: [
+                      const Padding(padding: EdgeInsets.all(8), child: Text('Module', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12))),
+                      for (final a in actions)
+                        Padding(
+                          padding: const EdgeInsets.all(8),
+                          child: Text(kActionLabels[a] ?? a, textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 11.5)),
+                        ),
+                      const Padding(padding: EdgeInsets.all(8), child: Text('All', textAlign: TextAlign.center, style: TextStyle(fontWeight: FontWeight.w700, fontSize: 11.5))),
+                    ],
+                  ),
+                  for (final g in groups.entries) ...[
+                    TableRow(
+                      decoration: BoxDecoration(color: tokens.surf2.withValues(alpha: 0.5)),
+                      children: [
+                        Padding(padding: const EdgeInsets.fromLTRB(8, 10, 8, 4), child: Text(g.key.toUpperCase(), style: Theme.of(context).textTheme.labelSmall)),
+                        for (var i = 0; i <= actions.length; i++) const SizedBox.shrink(),
+                      ],
+                    ),
+                    for (final m in g.value)
+                      () {
+                        final cell = _cell(role.id, m.key);
+                        final current = _actionsOf(cell);
+                        final busy = _busy.contains(m.key);
+                        final off = !access.isEnabled(m.key);
+                        final all = actions.every((a) => isAdminRole || (current[a] ?? false));
+                        return TableRow(
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              child: Row(
+                                children: [
+                                  Flexible(child: Text(m.label, style: const TextStyle(fontSize: 12.5), overflow: TextOverflow.ellipsis)),
+                                  if (off) ...[const SizedBox(width: 6), TagChip('Off', color: tokens.ink3, icon: Icons.toggle_off_outlined)],
+                                ],
+                              ),
+                            ),
+                            for (final a in actions)
+                              Center(
+                                child: Checkbox(
+                                  value: isAdminRole || (current[a] ?? false),
+                                  onChanged: isAdminRole || busy
+                                      ? null
+                                      : (v) => _save(role, m.key, {...current, a: v ?? false}),
+                                ),
+                              ),
+                            Center(
+                              child: IconButton(
+                                tooltip: all ? 'Clear all' : 'Allow all',
+                                icon: Icon(all ? Icons.remove_done : Icons.done_all, size: 18),
+                                onPressed: isAdminRole || busy ? null : () => _save(role, m.key, {for (final a in actions) a: !all}),
+                              ),
+                            ),
+                          ],
+                        );
+                      }(),
+                  ],
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-class _MatrixCell extends ConsumerStatefulWidget {
-  const _MatrixCell({required this.cell});
+/// A role's scopes: which records it sees (data scope) and how far it may
+/// configure people and departments (config scope).
+class _RoleScopeEditor extends ConsumerStatefulWidget {
+  const _RoleScopeEditor({required this.role});
 
-  final PermissionMatrixCell cell;
+  final RoleRow role;
 
   @override
-  ConsumerState<_MatrixCell> createState() => _MatrixCellState();
+  ConsumerState<_RoleScopeEditor> createState() => _RoleScopeEditorState();
 }
 
-class _MatrixCellState extends ConsumerState<_MatrixCell> {
+class _RoleScopeEditorState extends ConsumerState<_RoleScopeEditor> {
   bool _busy = false;
 
-  Future<void> _toggle({required bool isView, required bool newValue}) async {
-    final cell = widget.cell;
-    final me = ref.read(currentUserProvider);
-    final losingOwnPermissionsAccess = me?.roleId == cell.roleId && cell.module == 'permissions' && !newValue;
-
-    if (losingOwnPermissionsAccess) {
-      final confirmed = await ConfirmDialog.show(
-        context,
-        title: 'Remove your own ${isView ? "view" : "edit"} access to Permissions?',
-        body: 'You are about to change the "permissions" module\'s ${isView ? "view" : "edit"} setting for your own role (${me!.role}).',
-        note: isView
-            ? 'Unchecking this will immediately lock you out of the folder/document access screen for every '
-                'record. It does not lock you out of this matrix — you can restore it here at any time.'
-            : 'Unchecking this will immediately stop you from granting or revoking access on any folder or '
-                'document. It does not lock you out of this matrix — you can restore it here at any time.',
-        okLabel: 'Remove my own access',
-        danger: true,
-      );
-      if (confirmed == null) return;
-    }
-
+  Future<void> _set({String? data, String? config}) async {
     setState(() => _busy = true);
     try {
-      await ref.read(permissionsApiProvider).updateMatrixCell(
-            roleId: cell.roleId,
-            module: cell.module,
-            canView: isView ? newValue : cell.canView,
-            canEdit: isView ? cell.canEdit : newValue,
-          );
-      ref.invalidate(permissionMatrixProvider);
+      await ref.read(accessApiProvider).updateRoleScopes(widget.role.id, dataScope: data, configScope: config);
+      ref.invalidate(rolesProvider);
+      ref.invalidate(myAccessProvider);
     } on ApiException catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     } finally {
@@ -429,26 +594,39 @@ class _MatrixCellState extends ConsumerState<_MatrixCell> {
 
   @override
   Widget build(BuildContext context) {
-    final cell = widget.cell;
+    final tokens = context.tokens;
+    final role = widget.role;
+    final admin = role.name == 'System Administrator';
+    Widget picker(String title, IconData icon, String value, Map<String, (String, String)> options, void Function(String) onPick) => Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(border: Border.all(color: tokens.line), borderRadius: context.ui.cardRadius),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [Icon(icon, size: 15, color: tokens.accD), const SizedBox(width: 6), Text(title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5))]),
+            const SizedBox(height: 8),
+            SegmentedButton<String>(
+              showSelectedIcon: false,
+              style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              segments: [for (final o in options.entries) ButtonSegment(value: o.key, label: Text(o.value.$1, style: const TextStyle(fontSize: 11.5)))],
+              selected: {admin ? options.keys.last : value},
+              onSelectionChanged: admin || _busy ? null : (s) => onPick(s.first),
+            ),
+            const SizedBox(height: 6),
+            Text(options[admin ? options.keys.last : value]?.$2 ?? '', style: TextStyle(fontSize: 11, color: tokens.ink2)),
+          ],
+        ),
+      ),
+    );
     return Opacity(
-      opacity: _busy ? 0.5 : 1,
+      opacity: _busy ? 0.6 : 1,
       child: Row(
-        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Tooltip(
-            message: 'View',
-            child: Checkbox(
-              value: cell.canView,
-              onChanged: _busy ? null : (v) => _toggle(isView: true, newValue: v ?? false),
-            ),
-          ),
-          Tooltip(
-            message: 'Edit',
-            child: Checkbox(
-              value: cell.canEdit,
-              onChanged: _busy ? null : (v) => _toggle(isView: false, newValue: v ?? false),
-            ),
-          ),
+          picker('What ${role.name} can see', Icons.visibility_outlined, role.dataScope, kDataScopeLabels, (v) => _set(data: v)),
+          const SizedBox(width: 10),
+          picker('How far it can configure', Icons.tune, role.configScope, kConfigScopeLabels, (v) => _set(config: v)),
         ],
       ),
     );

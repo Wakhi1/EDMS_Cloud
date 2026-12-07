@@ -50,7 +50,7 @@ router.put(
 /** POST /api/retention/classes — { code, name, retentionYears, triggerEvent?, disposalAction? } */
 router.post(
   '/classes',
-  requireModuleAccess('retention', true),
+  requireModuleAccess('retention', 'create'),
   [body('code').trim().notEmpty(), body('name').trim().notEmpty(), body('retentionYears').isInt({ min: 1 })],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
@@ -71,7 +71,7 @@ router.post(
 );
 
 /** DELETE /api/retention/classes/:id — refuses if still referenced by folders or documents. */
-router.delete('/classes/:id', requireModuleAccess('retention', true), asyncHandler(async (req, res) => {
+router.delete('/classes/:id', requireModuleAccess('retention', 'delete'), asyncHandler(async (req, res) => {
   const [[cls]] = await pool.query('SELECT id, name FROM retention_classes WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
   if (!cls) return fail(res, 'Retention schedule not found', 404);
 
@@ -97,7 +97,7 @@ router.get('/due', requireModuleAccess('retention'), asyncHandler(async (req, re
 }));
 
 /** POST /api/retention/:documentId/dispose — Records Manager approval required. */
-router.post('/:documentId/dispose', requireModuleAccess('retention', true), asyncHandler(async (req, res) => {
+router.post('/:documentId/dispose', requireModuleAccess('retention', 'delete'), asyncHandler(async (req, res) => {
   const [[doc]] = await pool.query('SELECT owner_id, record_no, title FROM documents WHERE id = ? AND company_id = ?', [req.params.documentId, req.user.companyId]);
   if (!doc) return fail(res, 'Record not found', 404);
 

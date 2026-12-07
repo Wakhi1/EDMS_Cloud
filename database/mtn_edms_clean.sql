@@ -772,6 +772,7 @@ CREATE TABLE `user_preferences` (
   `company_id`   INT UNSIGNED NOT NULL,
   `theme_mode`   ENUM('system','light','dark') NOT NULL DEFAULT 'system',
   `density`      ENUM('comfortable','compact') NOT NULL DEFAULT 'comfortable',
+  `ui_config` mediumtext NULL,
   `updated_at`   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   CONSTRAINT `fk_prefs_user` FOREIGN KEY (`user_id`) REFERENCES `users`(`id`) ON DELETE CASCADE
 ) ENGINE=InnoDB;

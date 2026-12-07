@@ -5,24 +5,73 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../../core/access/access.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/department_row.dart';
 import '../../../core/models/document_record.dart';
 import '../../../core/models/folder_row.dart';
+import '../../../core/models/retention_class_row.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/result_dialog.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../../core/widgets/storage_location_icon.dart';
+import '../../clients/clients_data.dart';
 import '../providers/repository_providers.dart';
 import 'edit_document_dialog.dart';
 import 'widgets/create_folder_dialog.dart';
+import '../../../core/widgets/controlled_scrollbar.dart';
 
-class RepositoryScreen extends ConsumerWidget {
-  const RepositoryScreen({super.key});
+/// The Repository. [query] (the route's query string) can open it already
+/// filtered — e.g. /repository?retention=none from the dashboard's
+/// "records without a retention class", or ?clientId=… from a client page.
+class RepositoryScreen extends ConsumerStatefulWidget {
+  const RepositoryScreen({super.key, this.query = const {}});
+
+  final Map<String, String> query;
+
+  @override
+  ConsumerState<RepositoryScreen> createState() => _RepositoryScreenState();
+}
+
+class _RepositoryScreenState extends ConsumerState<RepositoryScreen> {
+  @override
+  void initState() {
+    super.initState();
+    _apply();
+  }
+
+  @override
+  void didUpdateWidget(RepositoryScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_sameQuery(oldWidget.query, widget.query)) _apply();
+  }
+
+  static bool _sameQuery(Map<String, String> a, Map<String, String> b) =>
+      a.length == b.length && a.entries.every((e) => b[e.key] == e.value);
+
+  void _apply() {
+    if (widget.query.isEmpty) return;
+    final filters = RepositoryFilters.fromQuery(widget.query);
+    // Providers can't change during build; apply right after this frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(repositoryRecycleBinProvider.notifier).state = false;
+      ref.read(repositorySelectionProvider.notifier).state = <int>{};
+      ref.read(repositoryFiltersProvider.notifier).state = filters;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const _RepositoryBody();
+}
+
+class _RepositoryBody extends ConsumerWidget {
+  const _RepositoryBody();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -44,7 +93,7 @@ class RepositoryScreen extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(18, 12, 18, 10),
+          padding: context.ui.pagePadding,
           child: LayoutBuilder(
             builder: (context, constraints) {
               final title = Column(
@@ -71,7 +120,9 @@ class RepositoryScreen extends ConsumerWidget {
                         label: const Text('Upload'),
                       ),
                     );
-              if (constraints.maxWidth < 760) {
+              // Two rows once the actions no longer fit beside the title
+              // (Carbon buttons are wider than the old compact ones).
+              if (constraints.maxWidth < 1000) {
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -82,11 +133,12 @@ class RepositoryScreen extends ConsumerWidget {
                 );
               }
               return Row(
-                children: [title, const Spacer(), filterBar, const SizedBox(width: 8), emptyBinButton, recycleToggle, const SizedBox(width: 8), viewToggle, upload],
+                children: [Expanded(child: title), filterBar, const SizedBox(width: 8), emptyBinButton, recycleToggle, const SizedBox(width: 8), viewToggle, upload],
               );
             },
           ),
         ),
+        if (!recycleBin) const _DrillDownBar(),
         Padding(
           padding: const EdgeInsets.fromLTRB(18, 0, 18, 12),
           child: _RepositoryStats(docs: documentsAsync.valueOrNull, recycleBin: recycleBin),
@@ -103,7 +155,7 @@ class RepositoryScreen extends ConsumerWidget {
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (showTree) const SizedBox(width: 200, child: _FolderTree()),
+                if (showTree) SizedBox(width: MediaQuery.sizeOf(context).width >= 1280 ? 260 : 220, child: const _FolderTree()),
                 if (showTree) const SizedBox(width: 12),
                 Expanded(
                   child: Stack(
@@ -160,6 +212,79 @@ class RepositoryScreen extends ConsumerWidget {
         ),
         const SizedBox(height: 14),
       ],
+    );
+  }
+}
+
+/// Shown while the list is a drill-down (dashboard worklist, client,
+/// department or person): says what is filtered, offers the obvious action,
+/// and clears back to the normal Repository.
+class _DrillDownBar extends ConsumerWidget {
+  const _DrillDownBar();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final filters = ref.watch(repositoryFiltersProvider);
+    if (!filters.hasDrillDown && filters.status == null) return const SizedBox.shrink();
+    final docs = ref.watch(repositoryDocumentsProvider).valueOrNull;
+    final tokens = context.tokens;
+    final labels = <String>[
+      if (filters.retention == 'none') 'Records without a retention class',
+      if (filters.retention == 'any') 'Records with a retention class',
+      if (filters.status != null) 'Status: ${filters.status}',
+      if (filters.entityLabel != null)
+        filters.entityLabel!
+      else ...[
+        if (filters.clientId != null) 'Client #${filters.clientId}',
+        if (filters.departmentId != null) 'Department #${filters.departmentId}',
+        if (filters.ownerId != null) 'Owner #${filters.ownerId}',
+      ],
+    ];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: tokens.acc.withValues(alpha: 0.08),
+          border: Border(left: BorderSide(color: tokens.acc, width: 3)),
+          borderRadius: context.ui.cardRadius,
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.filter_alt_outlined, size: 16, color: tokens.acc),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '${labels.join(' · ')}${docs == null ? '' : ' — ${docs.length} record${docs.length == 1 ? '' : 's'}'}',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            if (filters.retention == 'none' && docs != null && docs.isNotEmpty) ...[
+              Builder(
+                builder: (context) {
+                  final selected = ref.watch(repositorySelectionProvider);
+                  final target = selected.isEmpty ? docs : docs.where((d) => selected.contains(d.id)).toList();
+                  return TextButton.icon(
+                    onPressed: () => _pickRetentionClass(context, ref, target),
+                    icon: const Icon(Icons.event_note_outlined, size: 16),
+                    label: Text(selected.isEmpty ? 'Classify all ${docs.length}…' : 'Classify ${target.length} selected…'),
+                  );
+                },
+              ),
+              const SizedBox(width: 6),
+            ],
+            TextButton.icon(
+              onPressed: () {
+                ref.read(repositoryFiltersProvider.notifier).state = const RepositoryFilters();
+                if (GoRouterState.of(context).uri.queryParameters.isNotEmpty) context.go(RoutePaths.repository);
+              },
+              icon: const Icon(Icons.close, size: 16),
+              label: const Text('Clear filter'),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -254,10 +379,10 @@ class _CollapsedDetailsTab extends ConsumerWidget {
       message: 'Show properties',
       child: InkWell(
         onTap: () => ref.read(repositoryDetailsCollapsedProvider.notifier).state = false,
-        child: Container(
+        child: Container(clipBehavior: context.ui.cardClip, 
           width: 28,
-          decoration: BoxDecoration(
-            border: Border.all(color: tokens.line),
+          decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+            border: context.ui.cardBorder(tokens.line),
             color: tokens.surf,
           ),
           alignment: Alignment.topCenter,
@@ -342,8 +467,8 @@ class _ViewModeToggle extends ConsumerWidget {
       );
     }
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -388,10 +513,10 @@ class _RepositoryStats extends StatelessWidget {
       (PhosphorIconsRegular.tag, 'Types', types == null ? '…' : '$types', null),
     ];
 
-    return Container(
-      decoration: BoxDecoration(
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
         color: tokens.surf,
-        border: Border.all(color: tokens.line),
+        border: context.ui.cardBorder(tokens.line),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -497,9 +622,9 @@ class _FolderTree extends ConsumerWidget {
     final filters = ref.watch(repositoryFiltersProvider);
     final search = ref.watch(_fileplanSearchProvider);
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+        border: context.ui.cardBorder(tokens.line),
         color: tokens.surf,
       ),
       child: Column(
@@ -538,9 +663,9 @@ class _FolderTree extends ConsumerWidget {
             // SingleChildScrollView scrolls fine but gives no visual hint
             // that there's more below the fold once a company has enough
             // folders to overflow this fixed-width panel.
-            child: Scrollbar(
-              thumbVisibility: true,
-              child: SingleChildScrollView(
+            child: ControlledScrollbar(
+              builder: (controller) => SingleChildScrollView(
+                controller: controller,
                 child: Column(
                   children: [
                     if (search.trim().isEmpty)
@@ -686,7 +811,7 @@ class _FolderRow extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
 
-    Widget row({bool hovering = false}) => Container(
+    Widget row({bool hovering = false, bool pointerOver = false}) => Container(
       padding: EdgeInsets.fromLTRB(10 + indent * 12, 6, 4, 6),
       decoration: BoxDecoration(
         color: hovering ? tokens.acc.withValues(alpha: 0.18) : (selected ? tokens.sel : Colors.transparent),
@@ -709,15 +834,21 @@ class _FolderRow extends ConsumerWidget {
           Icon(PhosphorIconsDuotone.folder, size: 15, color: tokens.accD),
           const SizedBox(width: 7),
           Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(fontSize: 12.5, color: selected ? tokens.ink : tokens.ink2),
+            child: Tooltip(
+              message: label,
+              waitDuration: const Duration(milliseconds: 600),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12.5, color: selected ? tokens.ink : tokens.ink2),
+              ),
             ),
           ),
           if (storageProviders != null) ...[StorageLocationIcon(provider: storageProviders, size: 12, color: tokens.ink3), const SizedBox(width: 4)],
-          if (folderId != null)
+          // Row actions appear on hover/selection (Carbon tree pattern) so
+          // folder names get the full width the rest of the time.
+          if (folderId != null && (pointerOver || selected))
             IconButton(
               style: _compactIconStyle,
               tooltip: 'Manage access',
@@ -726,7 +857,7 @@ class _FolderRow extends ConsumerWidget {
               constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
               onPressed: () => context.go('/permissions/folder/$folderId'),
             ),
-          if (folderId != null)
+          if (folderId != null && (pointerOver || selected))
             PopupMenuButton<String>(
               tooltip: 'More',
               padding: EdgeInsets.zero,
@@ -746,13 +877,33 @@ class _FolderRow extends ConsumerWidget {
       onWillAcceptWithDetails: (details) => true,
       onAcceptWithDetails: (details) => _moveDocuments(context, ref, details.data, folderId: folderId!, folderLabel: label),
       builder: (context, candidateData, rejectedData) {
-        return InkWell(
-          onTap: onTap,
-          child: row(hovering: candidateData.isNotEmpty),
+        return _PointerOver(
+          builder: (over) => InkWell(
+            onTap: onTap,
+            child: row(hovering: candidateData.isNotEmpty, pointerOver: over),
+          ),
         );
       },
     );
   }
+}
+
+/// Rebuilds [builder] with whether a mouse pointer is over it.
+class _PointerOver extends StatefulWidget {
+  const _PointerOver({required this.builder});
+  final Widget Function(bool over) builder;
+  @override
+  State<_PointerOver> createState() => _PointerOverState();
+}
+
+class _PointerOverState extends State<_PointerOver> {
+  bool _over = false;
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+        onEnter: (_) => setState(() => _over = true),
+        onExit: (_) => setState(() => _over = false),
+        child: widget.builder(_over),
+      );
 }
 
 /// Creates a subfolder of [initialParentId] (or a root-level folder if
@@ -789,6 +940,7 @@ Future<void> _editDocument(BuildContext context, WidgetRef ref, DocumentRecord d
   } on ApiException {
     departments = const <DepartmentRow>[];
   }
+  final retentionClasses = await _retentionClassesOrEmpty(ref);
   if (!context.mounted) return;
 
   final result =
@@ -802,10 +954,12 @@ Future<void> _editDocument(BuildContext context, WidgetRef ref, DocumentRecord d
           String watermarkMode,
           String? memberNumber,
           String? memberName,
+          int? retentionClassId,
+          bool retentionChanged,
         })
       >(
         context: context,
-        builder: (_) => EditDocumentDialog(doc: doc, types: types, folders: folders, departments: departments),
+        builder: (_) => EditDocumentDialog(doc: doc, types: types, folders: folders, departments: departments, retentionClasses: retentionClasses),
       );
   if (result == null) return;
 
@@ -822,6 +976,8 @@ Future<void> _editDocument(BuildContext context, WidgetRef ref, DocumentRecord d
           watermarkMode: result.watermarkMode,
           memberNumber: result.memberNumber,
           memberName: result.memberName,
+          retentionClassId: result.retentionChanged ? result.retentionClassId : null,
+          clearRetentionClass: result.retentionChanged && result.retentionClassId == null,
         );
     ref.invalidate(repositoryDocumentsProvider);
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Record updated.')));
@@ -1017,6 +1173,91 @@ Future<void> _moveDocuments(BuildContext context, WidgetRef ref, List<DocumentRe
   await _bulk(context, ref, docs, (d) => ref.read(documentsApiProvider).update(d.id, folderId: folderId), done: 'moved to $folderLabel');
 }
 
+/// Retention classes for pickers; empty (field hidden) when the caller's
+/// role can't read them.
+Future<List<RetentionClassRow>> _retentionClassesOrEmpty(WidgetRef ref) async {
+  try {
+    return await ref.read(retentionApiProvider).classes();
+  } on ApiException {
+    return const <RetentionClassRow>[];
+  }
+}
+
+/// "Set retention class…" — one class (or none) for the whole selection,
+/// applied server-side in a single request.
+Future<void> _pickRetentionClass(BuildContext context, WidgetRef ref, List<DocumentRecord> docs) async {
+  final classes = await _retentionClassesOrEmpty(ref);
+  if (!context.mounted) return;
+  if (classes.isEmpty) {
+    await ResultDialog.showError(context, 'No retention classes are available. Create one under Governance → Retention & Disposal first.');
+    return;
+  }
+  final current = docs.map((d) => d.retentionClassId).toSet();
+  final picked = await showDialog<({int? id})>(
+    context: context,
+    builder: (context) {
+      final tokens = context.tokens;
+      Widget option(int? id, String title, String? subtitle) {
+        final selected = current.length == 1 && current.first == id;
+        return InkWell(
+          onTap: () => Navigator.of(context).pop((id: id)),
+          child: Container(
+            color: selected ? tokens.sel : null,
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+            child: Row(
+              children: [
+                Icon(id == null ? PhosphorIconsRegular.prohibit : PhosphorIconsRegular.archive, size: 16, color: tokens.ink2),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(title, style: const TextStyle(fontSize: 13.5)),
+                      if (subtitle != null) Text(subtitle, style: TextStyle(fontSize: 11.5, color: tokens.ink3)),
+                    ],
+                  ),
+                ),
+                if (selected) Icon(PhosphorIconsRegular.check, size: 15, color: tokens.accD),
+              ],
+            ),
+          ),
+        );
+      }
+
+      return AlertDialog(
+        title: Text('Retention class for ${docs.length} record${docs.length == 1 ? '' : 's'}'),
+        contentPadding: const EdgeInsets.fromLTRB(0, 12, 0, 0),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 420, maxWidth: 420, maxHeight: 420),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              for (final c in classes)
+                option(c.id, '${c.code} · ${c.name}', 'Keep ${c.retentionYears} year${c.retentionYears == 1 ? '' : 's'}, then ${c.disposalAction}${c.triggerEvent != null ? ' · starts on ${c.triggerEvent}' : ''}'),
+              const Divider(),
+              option(null, 'No retention class', 'Removes the class and any scheduled disposal date'),
+            ],
+          ),
+        ),
+        actions: [TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel'))],
+      );
+    },
+  );
+  if (picked == null || !context.mounted) return;
+  try {
+    final result = await ref.read(documentsApiProvider).setRetentionClass([for (final d in docs) d.id], picked.id);
+    ref.invalidate(repositoryDocumentsProvider);
+    if (!context.mounted) return;
+    if (result.skipped.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Retention class updated on ${result.updated} record${result.updated == 1 ? '' : 's'}.')));
+    } else {
+      await ResultDialog.showError(context, '${result.updated} updated. Skipped (no edit access or already disposed):\n${result.skipped.take(10).join('\n')}');
+    }
+  } on ApiException catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+  }
+}
+
 /// "Move to…" — pick a destination folder from the File Plan.
 Future<void> _pickFolderAndMove(BuildContext context, WidgetRef ref, List<DocumentRecord> docs) async {
   final folders = await ref.read(foldersApiProvider).list();
@@ -1059,6 +1300,73 @@ Future<void> _pickFolderAndMove(BuildContext context, WidgetRef ref, List<Docume
   await _moveDocuments(context, ref, docs, folderId: picked.id, folderLabel: picked.name);
 }
 
+/// "Link to client / department…" — files the selection under a client
+/// and/or department, so it shows on that entity's page and filters.
+Future<void> _pickEntityLinks(BuildContext context, WidgetRef ref, List<DocumentRecord> docs) async {
+  final access = ref.read(accessProvider);
+  final clientsOn = access.can('clients');
+  final clients = clientsOn ? await ref.read(clientsApiProvider).list().catchError((_) => <ClientRow>[]) : <ClientRow>[];
+  final departments = await ref.read(departmentsApiProvider).list().catchError((_) => <DepartmentRow>[]);
+  if (!context.mounted) return;
+  final first = docs.first;
+  int? clientId = docs.every((d) => d.clientId == first.clientId) ? first.clientId : null;
+  int? departmentId = docs.every((d) => d.departmentId == first.departmentId) ? first.departmentId : null;
+  final result = await showDialog<({int? clientId, int? departmentId})>(
+    context: context,
+    builder: (context) => StatefulBuilder(
+      builder: (context, setState) => AlertDialog(
+        title: Text(docs.length == 1 ? 'Link ${first.recordNo}' : 'Link ${docs.length} records'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (clientsOn)
+                DropdownButtonFormField<int?>(
+                  initialValue: clients.any((c) => c.id == clientId) ? clientId : null,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Client'),
+                  items: [const DropdownMenuItem(value: null, child: Text('No client')), for (final c in clients) DropdownMenuItem(value: c.id, child: Text(c.displayName, overflow: TextOverflow.ellipsis))],
+                  onChanged: (v) => setState(() => clientId = v),
+                ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<int?>(
+                initialValue: departments.any((d) => d.id == departmentId) ? departmentId : null,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Department'),
+                items: [const DropdownMenuItem(value: null, child: Text('Keep as is')), for (final d in departments) DropdownMenuItem(value: d.id, child: Text(d.name))],
+                onChanged: (v) => setState(() => departmentId = v),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.of(context).pop((clientId: clientId, departmentId: departmentId)), child: const Text('Save links')),
+        ],
+      ),
+    ),
+  );
+  if (result == null || !context.mounted) return;
+  try {
+    final r = await ref.read(documentsApiProvider).bulkLink(
+      [for (final d in docs) d.id],
+      clientId: clientsOn ? result.clientId : null,
+      clearClient: clientsOn && result.clientId == null,
+      departmentId: result.departmentId,
+    );
+    ref.invalidate(repositoryDocumentsProvider);
+    if (!context.mounted) return;
+    if (r.skipped.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Links updated on ${r.updated} record${r.updated == 1 ? '' : 's'}.')));
+    } else {
+      await ResultDialog.showError(context, '${r.updated} updated. Skipped (no edit access):\n${r.skipped.take(10).join('\n')}');
+    }
+  } on ApiException catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+  }
+}
+
 /// Right-click menu — acts on the whole selection, like Explorer.
 Future<void> _showContextMenu(BuildContext context, WidgetRef ref, List<DocumentRecord> docs, Offset position, bool recycleBin) async {
   final selected = _selectedDocs(ref, docs);
@@ -1092,6 +1400,8 @@ Future<void> _showContextMenu(BuildContext context, WidgetRef ref, List<Document
             if (single != null) item('versions', PhosphorIconsRegular.clockCounterClockwise, 'Version history'),
             if (single != null) item('access', PhosphorIconsRegular.lockKey, 'Manage access'),
             item('move', PhosphorIconsRegular.folderSimpleDashed, selected.length == 1 ? 'Move to…' : 'Move ${selected.length} to…'),
+            item('retention', PhosphorIconsRegular.archive, selected.length == 1 ? 'Set retention class…' : 'Set retention class for ${selected.length}…'),
+            item('link', PhosphorIconsRegular.link, selected.length == 1 ? 'Link to client / department…' : 'Link ${selected.length} to client / department…'),
             const PopupMenuDivider(),
             item('delete', PhosphorIconsRegular.trash, selected.length == 1 ? 'Delete' : 'Delete ${selected.length} records', shortcut: 'Del', danger: true),
           ],
@@ -1108,6 +1418,10 @@ Future<void> _showContextMenu(BuildContext context, WidgetRef ref, List<Document
       context.go('/permissions/document/${single!.id}');
     case 'move':
       await _pickFolderAndMove(context, ref, selected);
+    case 'retention':
+      await _pickRetentionClass(context, ref, selected);
+    case 'link':
+      await _pickEntityLinks(context, ref, selected);
     case 'delete':
       await _deleteDocuments(context, ref, selected);
     case 'restore':
@@ -1383,9 +1697,9 @@ class _DocumentTable extends ConsumerWidget {
       style: TextStyle(fontSize: 12.5, color: color, fontWeight: weight),
     );
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+        border: context.ui.cardBorder(tokens.line),
         color: tokens.surf,
       ),
       child: Column(
@@ -1471,9 +1785,9 @@ class _DocumentCompactList extends ConsumerWidget {
     final tokens = context.tokens;
     final selection = ref.watch(repositorySelectionProvider);
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+        border: context.ui.cardBorder(tokens.line),
         color: tokens.surf,
       ),
       child: Column(
@@ -1738,12 +2052,12 @@ class _DetailsToggle extends ConsumerWidget {
       message: 'Details pane (Alt+Enter)',
       child: InkWell(
         onTap: () => _toggleDetails(ref, width),
-        child: Container(
+        child: Container(clipBehavior: context.ui.cardClip, 
           width: 30,
           height: 30,
           alignment: Alignment.center,
-          decoration: BoxDecoration(
-            border: Border.all(color: tokens.line),
+          decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+            border: context.ui.cardBorder(tokens.line),
             color: open ? tokens.sel : null,
           ),
           child: Icon(PhosphorIconsRegular.sidebarSimple, size: 16, color: open ? tokens.accD : tokens.ink2),
@@ -1888,11 +2202,14 @@ class _PropertiesPanel extends ConsumerWidget {
           const SizedBox(height: 10),
           kv('Type', doc.documentType ?? '—'),
           kv('Department', doc.department ?? '—'),
+          kv('Client', doc.clientName ?? '—'),
           kv('Custodian', doc.ownerName ?? '—'),
           kv('Version', doc.currentVersionNo != null ? 'v${doc.currentVersionNo}' : '—'),
           kv('Pages', doc.pagesLabel),
           kv('Size', doc.sizeBytes == null ? '—' : _formatSize(doc.sizeBytes!)),
           kv('Classification', doc.classification),
+          kv('Retention', doc.retentionClassName ?? 'None'),
+          if (doc.retentionDueAt != null) kv('Disposal due', _date(doc.retentionDueAt)),
           kv('File plan', doc.folderPath ?? '—'),
           kv('Storage', doc.storageProvider != null ? storageProviderIconAndLabel(doc.storageProvider!).$2 : '—'),
           kv('Registered', _date(doc.createdAt)),
@@ -1912,9 +2229,9 @@ class _PropertiesPanel extends ConsumerWidget {
       );
     }
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+        border: context.ui.cardBorder(tokens.line),
         color: tokens.surf,
       ),
       padding: const EdgeInsets.fromLTRB(12, 4, 6, 12),
@@ -1942,8 +2259,8 @@ class _CountChip extends StatelessWidget {
     final tokens = context.tokens;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-      decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+        border: context.ui.cardBorder(tokens.line),
         color: tokens.surf2,
       ),
       child: Text('$label · $count', style: const TextStyle(fontSize: 11)),

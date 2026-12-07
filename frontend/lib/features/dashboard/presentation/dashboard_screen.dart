@@ -12,6 +12,7 @@ import '../../../core/models/dashboard_insights.dart';
 import '../../../core/models/dashboard_summary.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/utils/format_bytes.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../providers/dashboard_providers.dart';
@@ -24,8 +25,6 @@ import '../providers/dashboard_providers.dart';
 class DashboardScreen extends ConsumerWidget {
   const DashboardScreen({super.key});
 
-  static const _gap = 14.0;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
@@ -35,6 +34,10 @@ class DashboardScreen extends ConsumerWidget {
     final insights = insightsAsync.valueOrNull;
     final summary = summaryAsync.valueOrNull;
     final wide = MediaQuery.sizeOf(context).width >= 1100;
+    // Spacing and which widgets show are user-configurable (Settings → Appearance).
+    final ui = context.ui;
+    final gap = ui.gap;
+    T? shown<T>(String key, T? widget) => ui.dashboardShows(key) ? widget : null;
 
     void refresh() {
       ref.invalidate(dashboardInsightsProvider);
@@ -50,16 +53,16 @@ class DashboardScreen extends ConsumerWidget {
           ? Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                for (var i = 0; i < visible.length; i++) ...[if (i > 0) const SizedBox(width: _gap), Expanded(flex: visible[i].$1, child: visible[i].$2!)],
+                for (var i = 0; i < visible.length; i++) ...[if (i > 0) SizedBox(width: gap), Expanded(flex: visible[i].$1, child: visible[i].$2!)],
               ],
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                for (var i = 0; i < visible.length; i++) ...[if (i > 0) const SizedBox(height: _gap), visible[i].$2!],
+                for (var i = 0; i < visible.length; i++) ...[if (i > 0) SizedBox(height: gap), visible[i].$2!],
               ],
             );
-      return Padding(padding: const EdgeInsets.only(bottom: _gap), child: children);
+      return Padding(padding: EdgeInsets.only(bottom: gap), child: children);
     }
 
     final docs = summary?.documents;
@@ -68,7 +71,7 @@ class DashboardScreen extends ConsumerWidget {
       onRefresh: () async => refresh(),
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 24),
+        padding: context.ui.pagePadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -82,22 +85,24 @@ class DashboardScreen extends ConsumerWidget {
             else if (insights == null)
               const _LoadingSkeleton()
             else ...[
-              _KpiStrip(insights: insights, summary: summary),
-              const SizedBox(height: _gap),
+              if (ui.dashboardShows('kpis')) ...[
+                _KpiStrip(insights: insights, summary: summary),
+                SizedBox(height: gap),
+              ],
               row([
-                (5, _AttentionPanel(items: insights.attention)),
-                (7, insights.trend != null ? _ActivityPanel(points: insights.trend!) : null),
+                (5, shown('attention', _AttentionPanel(items: insights.attention))),
+                (7, shown('activity', insights.trend != null ? _ActivityPanel(points: insights.trend!) : null)),
               ]),
               row([
-                (4, insights.workflow != null ? _WorkflowPanel(workflow: insights.workflow!) : null),
-                (4, insights.governance != null ? _GovernancePanel(gov: insights.governance!) : null),
-                (4, _MyWorkPanel(work: insights.myWork, canSeeRecords: insights.access.records)),
+                (4, shown('workflow', insights.workflow != null ? _WorkflowPanel(workflow: insights.workflow!) : null)),
+                (4, shown('governance', insights.governance != null ? _GovernancePanel(gov: insights.governance!) : null)),
+                (4, shown('myWork', _MyWorkPanel(work: insights.myWork, canSeeRecords: insights.access.records))),
               ]),
               row([
-                (4, docs != null ? _StatusPanel(docs: docs) : null),
-                (4, docs != null && docs.byType.isNotEmpty ? _TypesPanel(types: docs.byType, total: docs.live) : null),
-                (4, summary?.storage != null ? _StoragePanel(storage: summary!.storage!) : null),
-                (4, insights.team != null ? _TeamPanel(team: insights.team!) : null),
+                (4, shown('status', docs != null ? _StatusPanel(docs: docs) : null)),
+                (4, shown('types', docs != null && docs.byType.isNotEmpty ? _TypesPanel(types: docs.byType, total: docs.live) : null)),
+                (4, shown('storage', summary?.storage != null ? _StoragePanel(storage: summary!.storage!) : null)),
+                (4, shown('team', insights.team != null ? _TeamPanel(team: insights.team!) : null)),
               ]),
             ],
           ],
@@ -236,12 +241,12 @@ class _Panel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return Container(
-      decoration: BoxDecoration(
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
         color: tokens.surf,
-        border: Border.all(color: tokens.line),
+        border: context.ui.cardBorder(tokens.line),
       ),
-      padding: const EdgeInsets.fromLTRB(16, 13, 16, 16),
+      padding: EdgeInsets.all(context.ui.cardPadding),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -252,7 +257,7 @@ class _Panel extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                    Text(title, style: TextStyle(fontSize: context.ui.isCarbon ? 14 : 13, fontWeight: context.ui.isCarbon ? FontWeight.w600 : FontWeight.w700)),
                     if (subtitle != null)
                       Text(
                         subtitle!,
@@ -346,11 +351,11 @@ class _LoadingSkeleton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    Widget block(double height) => Container(
+    Widget block(double height) => Container(clipBehavior: context.ui.cardClip, 
       height: height,
-      decoration: BoxDecoration(
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
         color: tokens.surf,
-        border: Border.all(color: tokens.line),
+        border: context.ui.cardBorder(tokens.line),
       ),
     );
     return Column(
@@ -496,20 +501,28 @@ class _KpiTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final delta = kpi.deltaPct;
     final good = delta == null ? null : (kpi.lowerIsBetter ? delta < 0 : delta > 0);
+    final ui = context.ui;
+    final edge = ui.b('showCardBorders') && ui.borderWidth > 0 ? BorderSide(color: tokens.line, width: ui.borderWidth) : BorderSide.none;
     return Material(
       color: tokens.surf,
+      borderRadius: ui.cardRadius,
+      clipBehavior: ui.cardClip,
+      elevation: ui.d('cardElevation'),
       child: InkWell(
         onTap: kpi.route == null ? null : () => context.go(kpi.route!),
         child: Container(
-          height: 104,
-          padding: const EdgeInsets.fromLTRB(14, 12, 12, 10),
+          height: 76 + ui.d('kpiValueSize'),
+          padding: EdgeInsets.fromLTRB(ui.cardPadding, ui.cardPadding * 0.8, ui.cardPadding * 0.8, ui.cardPadding * 0.65),
           decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(color: tokens.acc, width: 2),
-              left: BorderSide(color: tokens.line),
-              right: BorderSide(color: tokens.line),
-              bottom: BorderSide(color: tokens.line),
-            ),
+            borderRadius: ui.d('radiusCard') > 0 && edge == BorderSide.none ? ui.cardRadius : null,
+            border: ui.d('radiusCard') > 0
+                ? (edge == BorderSide.none ? null : Border.fromBorderSide(edge))
+                : Border(
+                    top: ui.b('kpiAccentBar') ? BorderSide(color: tokens.acc, width: 2) : edge,
+                    left: edge,
+                    right: edge,
+                    bottom: edge,
+                  ),
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -524,10 +537,12 @@ class _KpiTile extends StatelessWidget {
                         const SizedBox(width: 5),
                         Flexible(
                           child: Text(
-                            kpi.label.toUpperCase(),
+                            ui.isCarbon ? kpi.label : kpi.label.toUpperCase(),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 10, letterSpacing: 0.6, fontWeight: FontWeight.w700, color: tokens.ink2),
+                            style: ui.isCarbon
+                                ? TextStyle(fontSize: 12, letterSpacing: 0.32, color: tokens.ink2)
+                                : TextStyle(fontSize: 10, letterSpacing: 0.6, fontWeight: FontWeight.w700, color: tokens.ink2),
                           ),
                         ),
                       ],
@@ -541,7 +556,12 @@ class _KpiTile extends StatelessWidget {
                             kpi.value,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: TextStyle(fontSize: 23, fontWeight: FontWeight.w700, color: tokens.ink, height: 1.05),
+                            style: TextStyle(
+                              fontSize: ui.d('kpiValueSize') * (ui.isCarbon ? 1 : 0.82),
+                              fontWeight: ui.isCarbon ? FontWeight.w300 : FontWeight.w700,
+                              color: tokens.ink,
+                              height: 1.05,
+                            ),
                           ),
                         ),
                         if (delta != null && delta.abs() >= 0.1) ...[
@@ -994,8 +1014,10 @@ class _GovernancePanel extends StatelessWidget {
     final tokens = context.tokens;
     Color scoreColor(double pct) => pct >= 80 ? tokens.ok : (pct >= 50 ? tokens.warn : tokens.bad);
 
-    Widget stat(String label, int value, Color color) => Expanded(
-      child: Container(
+    Widget stat(String label, int value, Color color, [String? route]) => Expanded(
+      child: InkWell(
+        onTap: route == null || value == 0 ? null : () => context.go(route),
+        child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         color: (value > 0 ? color : tokens.ink3).withValues(alpha: 0.07),
         child: Column(
@@ -1009,7 +1031,14 @@ class _GovernancePanel extends StatelessWidget {
           ],
         ),
       ),
+      ),
     );
+
+    // Coverage rows that lead to a worklist of the records missing it.
+    String? coverageRoute(CoverageItem c) => switch (c.key) {
+      'retention' => '${RoutePaths.repository}?retention=none',
+      _ => null,
+    };
 
     return _Panel(
       title: 'Records governance',
@@ -1047,22 +1076,46 @@ class _GovernancePanel extends StatelessWidget {
             ),
             const SizedBox(height: 12),
           ],
-          for (final c in gov.coverage) ...[
-            Row(
-              children: [
-                Expanded(
-                  child: Text(c.label, style: const TextStyle(fontSize: 11.5), overflow: TextOverflow.ellipsis),
-                ),
-                Text(
-                  c.pct == null ? '—' : '${c.pct!.toStringAsFixed(c.pct! % 1 == 0 ? 0 : 1)}%',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: c.pct == null ? tokens.ink3 : scoreColor(c.pct!)),
-                ),
-              ],
+          for (final c in gov.coverage)
+            Builder(
+              builder: (context) {
+                final route = coverageRoute(c);
+                final missing = gov.liveRecords - c.count;
+                final clickable = route != null && missing > 0;
+                final row = Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(c.label, style: const TextStyle(fontSize: 11.5), overflow: TextOverflow.ellipsis),
+                        ),
+                        if (clickable) ...[
+                          Text(
+                            '$missing without',
+                            style: TextStyle(fontSize: 11, color: tokens.acc, decoration: TextDecoration.underline, decorationColor: tokens.acc),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Text(
+                          c.pct == null ? '—' : '${c.pct!.toStringAsFixed(c.pct! % 1 == 0 ? 0 : 1)}%',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: c.pct == null ? tokens.ink3 : scoreColor(c.pct!)),
+                        ),
+                        if (clickable) Icon(Icons.chevron_right, size: 16, color: tokens.ink3),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    _Meter(fraction: (c.pct ?? 0) / 100, color: c.pct == null ? tokens.line2 : scoreColor(c.pct!), height: 5),
+                    const SizedBox(height: 9),
+                  ],
+                );
+                if (!clickable) return row;
+                return Tooltip(
+                  message: 'Open the $missing record${missing == 1 ? '' : 's'} without a retention class',
+                  child: InkWell(onTap: () => context.go(route), child: row),
+                );
+              },
             ),
-            const SizedBox(height: 4),
-            _Meter(fraction: (c.pct ?? 0) / 100, color: c.pct == null ? tokens.line2 : scoreColor(c.pct!), height: 5),
-            const SizedBox(height: 9),
-          ],
           const SizedBox(height: 2),
           Row(
             children: [
@@ -1070,7 +1123,7 @@ class _GovernancePanel extends StatelessWidget {
               const SizedBox(width: 6),
               stat('due in 30 days', gov.dueForDisposal30, tokens.warn),
               const SizedBox(width: 6),
-              stat('stale drafts', gov.staleDrafts, tokens.info),
+              stat('stale drafts', gov.staleDrafts, tokens.info, '${RoutePaths.repository}?status=draft'),
             ],
           ),
         ],
@@ -1100,7 +1153,7 @@ class _MyWorkPanel extends ConsumerWidget {
         onTap: () => context.go(route),
         child: Container(
           padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
-          decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+          decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

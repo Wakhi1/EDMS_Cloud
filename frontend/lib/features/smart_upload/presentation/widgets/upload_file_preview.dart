@@ -4,7 +4,9 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/pspf_tokens.dart';
+import '../../../../core/theme/ui_config.dart';
 import '../../../../core/widgets/document_preview/pdf_preview.dart';
+import '../../../../core/widgets/controlled_scrollbar.dart';
 
 enum _PreviewKind { image, pdf, csv, docx, unsupported }
 
@@ -75,11 +77,11 @@ class UploadFilePreviewThumb extends StatelessWidget {
       child: InkWell(
         onTap: clickable ? () => _open(context, kind) : null,
         borderRadius: BorderRadius.circular(4),
-        child: Container(
+        child: Container(clipBehavior: context.ui.cardClip, 
           width: 44,
           height: 44,
           alignment: Alignment.center,
-          decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf2),
+          decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf2),
           child: thumb,
         ),
       ),
@@ -172,8 +174,10 @@ class _CsvTablePreview extends StatelessWidget {
             child: Text('Showing the first $_maxRows rows.', style: TextStyle(fontSize: 11.5, color: tokens.ink2)),
           ),
         Expanded(
-          child: Scrollbar(
-            child: SingleChildScrollView(
+          child: ControlledScrollbar(
+            thumbVisibility: false,
+            builder: (controller) => SingleChildScrollView(
+              controller: controller,
               scrollDirection: Axis.horizontal,
               child: SingleChildScrollView(
                 child: DataTable(
@@ -292,8 +296,10 @@ class _TextExtractPreview extends StatelessWidget {
         ),
         const SizedBox(height: 8),
         Expanded(
-          child: Scrollbar(
-            child: SingleChildScrollView(
+          child: ControlledScrollbar(
+            thumbVisibility: false,
+            builder: (controller) => SingleChildScrollView(
+              controller: controller,
               child: SelectableText(text!, style: const TextStyle(fontSize: 12.5, height: 1.4)),
             ),
           ),

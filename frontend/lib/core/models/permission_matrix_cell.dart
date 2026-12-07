@@ -12,6 +12,10 @@ abstract class PermissionMatrixCell with _$PermissionMatrixCell {
     required String module,
     @JsonKey(name: 'can_view', fromJson: _boolFromInt) required bool canView,
     @JsonKey(name: 'can_edit', fromJson: _boolFromInt) required bool canEdit,
+    @JsonKey(name: 'can_create', fromJson: _boolFromInt) @Default(false) bool canCreate,
+    @JsonKey(name: 'can_delete', fromJson: _boolFromInt) @Default(false) bool canDelete,
+    @JsonKey(name: 'can_export', fromJson: _boolFromInt) @Default(false) bool canExport,
+    @JsonKey(name: 'can_configure', fromJson: _boolFromInt) @Default(false) bool canConfigure,
     @JsonKey(name: 'role_name') String? roleName,
   }) = _PermissionMatrixCell;
 

@@ -14,9 +14,39 @@ const { authenticate } = require('../middleware/auth.middleware');
 const { requireModuleAccess, allowRoles } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
 const { createNotification } = require('../services/notifications.service');
+const access = require('../services/access.service');
 
 const router = express.Router();
 router.use(authenticate);
+
+/**
+ * Configuration scope (roles.config_scope) for every change made here:
+ * company — anyone in the company; own_department — only people in the
+ * manager's own department (and only into it); none — no changes. Group
+ * changes span departments, so they need company scope. Self-service
+ * (/me) is always allowed. Module permissions are still checked per route.
+ */
+router.use(asyncHandler(async (req, res, next) => {
+  if (req.method === 'GET' || req.path === '/me' || req.path.startsWith('/me/')) return next();
+  access.invalidateAccess(); // roles/departments may change below
+  if (req.user.role === 'System Administrator') return next();
+  const scope = (await access.profile(req.user)).configScope;
+  const deny = () => fail(res, scope === 'none'
+    ? 'Your role may not change people or groups'
+    : 'Your role may only manage people in your own department', 403);
+  if (scope === 'company') return next();
+  if (scope === 'none' || req.path.startsWith('/groups')) return deny();
+
+  const segments = req.path.split('/').filter(Boolean);
+  if (!segments.length) {
+    return await access.canConfigureDepartment(req.user, req.body.departmentId) ? next() : deny();
+  }
+  const [[target]] = await pool.query('SELECT department_id FROM users WHERE id = ? AND company_id = ?', [segments[0], req.user.companyId]);
+  if (!target) return next(); // the route itself answers 404
+  if (!await access.canConfigureDepartment(req.user, target.department_id)) return deny();
+  if (segments[1] === 'department' && !await access.canConfigureDepartment(req.user, req.body.departmentId)) return deny();
+  return next();
+}));
 
 /** GET /api/users?role=&departmentId=&status=active|locked */
 router.get('/', requireModuleAccess('users'), asyncHandler(async (req, res) => {
@@ -50,7 +80,7 @@ router.get('/', requireModuleAccess('users'), asyncHandler(async (req, res) => {
  */
 router.post(
   '/',
-  requireModuleAccess('users', true),
+  requireModuleAccess('users', 'create'),
   [
     body('fullName').trim().notEmpty(),
     body('email').isEmail(),
@@ -83,7 +113,7 @@ router.post(
 );
 
 /** DELETE /api/users/:id — deactivates (never hard-deletes; documents/audit rows reference user ids). */
-router.delete('/:id', requireModuleAccess('users', true), asyncHandler(async (req, res) => {
+router.delete('/:id', requireModuleAccess('users', 'delete'), asyncHandler(async (req, res) => {
   if (Number(req.params.id) === req.user.id) return fail(res, 'You cannot deactivate your own account', 400);
 
   const [[target]] = await pool.query(
@@ -270,6 +300,36 @@ router.post('/groups/:groupId/members', allowRoles('System Administrator', 'Reco
   await pool.query('INSERT IGNORE INTO group_members (company_id, group_id, user_id) VALUES (?, ?, ?)', [req.user.companyId, req.params.groupId, req.body.userId]);
   await logAudit({ userId: req.user.id, companyId: req.user.companyId, action: 'Edit', recordType: 'group', recordId: req.params.groupId, detail: `Added user ${req.body.userId}`, ip: req.ip });
   return ok(res, null, 'Member added');
+}));
+
+/** POST /api/users/groups — { name, description? } */
+router.post('/groups', requireModuleAccess('users', 'create'), [body('name').trim().notEmpty()], asyncHandler(async (req, res) => {
+  const errors = validationResult(req);
+  if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
+  const [existing] = await pool.query('SELECT id FROM groups WHERE company_id = ? AND name = ?', [req.user.companyId, req.body.name]);
+  if (existing.length) return fail(res, 'A group with this name already exists', 409);
+  const [result] = await pool.query('INSERT INTO groups (company_id, name, description) VALUES (?, ?, ?)', [req.user.companyId, req.body.name, req.body.description || null]);
+  await logAudit({ userId: req.user.id, companyId: req.user.companyId, action: 'Create', recordType: 'group', recordId: result.insertId, detail: req.body.name, ip: req.ip });
+  return ok(res, { id: result.insertId }, 'Group created', 201);
+}));
+
+/** DELETE /api/users/groups/:groupId — removes the group, its memberships and its access grants. */
+router.delete('/groups/:groupId', requireModuleAccess('users', 'delete'), asyncHandler(async (req, res) => {
+  const [[group]] = await pool.query('SELECT id, name FROM groups WHERE id = ? AND company_id = ?', [req.params.groupId, req.user.companyId]);
+  if (!group) return fail(res, 'Group not found', 404);
+  await pool.query('DELETE FROM group_members WHERE group_id = ? AND company_id = ?', [group.id, req.user.companyId]);
+  await pool.query("DELETE FROM document_acl WHERE principal_type = 'group' AND principal_id = ? AND company_id = ?", [group.id, req.user.companyId]);
+  await pool.query('DELETE FROM groups WHERE id = ?', [group.id]);
+  await logAudit({ userId: req.user.id, companyId: req.user.companyId, action: 'Delete', recordType: 'group', recordId: group.id, detail: group.name, ip: req.ip });
+  return ok(res, null, 'Group deleted');
+}));
+
+/** DELETE /api/users/groups/:groupId/members/:userId */
+router.delete('/groups/:groupId/members/:userId', requireModuleAccess('users', true), asyncHandler(async (req, res) => {
+  const [result] = await pool.query('DELETE FROM group_members WHERE company_id = ? AND group_id = ? AND user_id = ?', [req.user.companyId, req.params.groupId, req.params.userId]);
+  if (!result.affectedRows) return fail(res, 'Membership not found', 404);
+  await logAudit({ userId: req.user.id, companyId: req.user.companyId, action: 'Edit', recordType: 'group', recordId: req.params.groupId, detail: `Removed user ${req.params.userId}`, ip: req.ip });
+  return ok(res, null, 'Member removed');
 }));
 
 /** PUT /api/users/me — self-service profile update (name, phone). */

@@ -1,11 +1,25 @@
--- PSPF EDMS — clean database for a new server (2026-09-24)
--- Configuration kept: roles & module permissions, departments, document types, folders (file plan),
---   workflows, retention classes, integrations (no secrets; set them in the server .env / Integrations),
---   system settings, watermark templates.
--- Emptied: documents & versions, audit log, notifications, sessions, OTPs, backups, capture batches,
---   record numbers, share links, access requests, API keys.
--- Users: admin@test.com (System Administrator) and the system intake account (SYSTEM_INTAKE_USER_ID=7).
--- Import into an EMPTY database (phpMyAdmin → Import, or: mysql -u USER -p DBNAME < pspf_edms_clean.sql).
+-- =====================================================================
+-- MTN EDMS 1.3.1 — production database (clean install)
+-- Generated 2026-12-05 for https://mtn.edms.docsecuresd.com
+-- ---------------------------------------------------------------------
+-- Full current structure (47 tables, incl. license_state, CRM, comments,
+-- feature flags), the roles/permissions/settings the system needs, one
+-- generic document type and ONE user: admin@test.com (System
+-- Administrator). No records, folders, departments or demo data.
+--
+-- For a NEW, EMPTY database only. To upgrade MTN's existing database,
+-- run patches/2026-12-05_permissions_crm_comments_flags.sql instead.
+--
+-- cPanel: MySQL Databases → create the database + user; phpMyAdmin →
+-- select the database → Import this file.
+--
+-- First start: the web app opens on "Activate this deployment".
+-- Choose INSTALL LICENSE FILE and pick the .lic/.json/.txt from
+-- Docsecure (works offline — Docsecure's public key is built into the
+-- API), or enter the license key. Then sign in as admin@test.com
+-- (password in mtn_edms_production.ADMIN-PASSWORD.txt), set up MFA and
+-- change the password.
+-- =====================================================================
 
 
 /*!40101 SET @OLD_CHARACTER_SET_CLIENT=@@CHARACTER_SET_CLIENT */;
@@ -23,6 +37,7 @@ DROP TABLE IF EXISTS `access_requests`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `access_requests` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `target_type` enum('folder','document') NOT NULL,
   `target_id` int(10) unsigned NOT NULL,
   `requested_level` enum('view','comment','edit','approve','full_control') NOT NULL DEFAULT 'view',
@@ -33,7 +48,6 @@ CREATE TABLE `access_requests` (
   `decided_at` datetime DEFAULT NULL,
   `decision_note` varchar(500) DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_accreq_requester` (`requester_id`),
   KEY `fk_accreq_decider` (`decided_by`),
@@ -42,7 +56,7 @@ CREATE TABLE `access_requests` (
   KEY `ix_access_requests_company` (`company_id`),
   CONSTRAINT `fk_accreq_decider` FOREIGN KEY (`decided_by`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_accreq_requester` FOREIGN KEY (`requester_id`) REFERENCES `users` (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `access_requests` WRITE;
@@ -59,6 +73,7 @@ CREATE TABLE `api_keys` (
   `key_prefix` varchar(12) NOT NULL,
   `key_hash` char(64) NOT NULL,
   `scope` varchar(50) NOT NULL DEFAULT 'capture_upload',
+  `default_folder_id` int(10) unsigned DEFAULT NULL,
   `created_by` int(10) unsigned NOT NULL,
   `last_used_at` datetime DEFAULT NULL,
   `revoked_at` datetime DEFAULT NULL,
@@ -66,8 +81,10 @@ CREATE TABLE `api_keys` (
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_api_key_hash` (`key_hash`),
   KEY `fk_apikey_creator` (`created_by`),
+  KEY `fk_apikey_folder` (`default_folder_id`),
   KEY `ix_apikey_company` (`company_id`),
-  CONSTRAINT `fk_apikey_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`)
+  CONSTRAINT `fk_apikey_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`),
+  CONSTRAINT `fk_apikey_folder` FOREIGN KEY (`default_folder_id`) REFERENCES `folders` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -80,6 +97,7 @@ DROP TABLE IF EXISTS `audit_log`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `audit_log` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned DEFAULT NULL,
   `user_id` int(10) unsigned DEFAULT NULL,
   `action` enum('View','Edit','Approve','Capture','Download','Permission','Login','Login failed','Integration','Declare record','Disposal','Create','Delete','MFA','Logout','Backup','Restore') NOT NULL,
   `record_type` varchar(60) DEFAULT NULL,
@@ -90,14 +108,13 @@ CREATE TABLE `audit_log` (
   `prev_hash` char(64) DEFAULT NULL,
   `entry_hash` char(64) NOT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_audit_user` (`user_id`),
+  KEY `ix_audit_company` (`company_id`),
   KEY `ix_audit_created` (`created_at`),
   KEY `ix_audit_record` (`record_type`,`record_id`),
-  KEY `ix_audit_log_company` (`company_id`),
   CONSTRAINT `fk_audit_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `audit_log` WRITE;
@@ -109,6 +126,7 @@ DROP TABLE IF EXISTS `backups`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `backups` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned DEFAULT NULL,
   `file_key` varchar(255) NOT NULL,
   `size_bytes` bigint(20) unsigned DEFAULT NULL,
   `storage_provider` varchar(30) NOT NULL,
@@ -123,12 +141,11 @@ CREATE TABLE `backups` (
   `created_by` int(10) unsigned DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   `completed_at` datetime DEFAULT NULL,
-  `company_id` int(10) unsigned DEFAULT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_backup_creator` (`created_by`),
   KEY `ix_backups_company` (`company_id`),
   CONSTRAINT `fk_backup_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `backups` WRITE;
@@ -140,20 +157,20 @@ DROP TABLE IF EXISTS `capture_batch_items`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `capture_batch_items` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `batch_id` int(10) unsigned NOT NULL,
   `source_file_name` varchar(255) NOT NULL,
   `status` enum('succeeded','failed','duplicate') NOT NULL,
   `document_id` int(10) unsigned DEFAULT NULL,
   `error_message` varchar(500) DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_batch_item_document` (`document_id`),
   KEY `ix_batch_item_batch` (`batch_id`),
   KEY `ix_capture_batch_items_company` (`company_id`),
   CONSTRAINT `fk_batch_item_batch` FOREIGN KEY (`batch_id`) REFERENCES `capture_batches` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_batch_item_document` FOREIGN KEY (`document_id`) REFERENCES `documents` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `capture_batch_items` WRITE;
@@ -165,6 +182,7 @@ DROP TABLE IF EXISTS `capture_batches`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `capture_batches` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `batch_no` varchar(40) NOT NULL,
   `source` enum('network_scanner','watched_folder','email_intake','device_upload','manual_upload','ftp') NOT NULL,
   `status` enum('running','completed','completed_with_errors','failed') NOT NULL DEFAULT 'completed',
@@ -175,36 +193,84 @@ CREATE TABLE `capture_batches` (
   `completed_at` datetime DEFAULT NULL,
   `created_by` int(10) unsigned DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_batch_company_no` (`company_id`,`batch_no`),
   KEY `fk_batch_creator` (`created_by`),
   CONSTRAINT `fk_batch_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `capture_batches` WRITE;
 /*!40000 ALTER TABLE `capture_batches` DISABLE KEYS */;
 /*!40000 ALTER TABLE `capture_batches` ENABLE KEYS */;
 UNLOCK TABLES;
+DROP TABLE IF EXISTS `company_feature_flags`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `company_feature_flags` (
+  `company_id` int(10) unsigned NOT NULL,
+  `module` varchar(60) NOT NULL,
+  `enabled` tinyint(1) NOT NULL DEFAULT 1,
+  `updated_by` int(10) unsigned DEFAULT NULL,
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`company_id`,`module`)
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `company_feature_flags` WRITE;
+/*!40000 ALTER TABLE `company_feature_flags` DISABLE KEYS */;
+/*!40000 ALTER TABLE `company_feature_flags` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `crm_clients`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `crm_clients` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
+  `client_code` varchar(40) DEFAULT NULL,
+  `name` varchar(190) NOT NULL,
+  `client_type` enum('organisation','individual') NOT NULL DEFAULT 'organisation',
+  `contact_person` varchar(150) DEFAULT NULL,
+  `email` varchar(190) DEFAULT NULL,
+  `phone` varchar(40) DEFAULT NULL,
+  `address` varchar(255) DEFAULT NULL,
+  `industry` varchar(120) DEFAULT NULL,
+  `status` enum('active','prospect','inactive') NOT NULL DEFAULT 'active',
+  `department_id` int(10) unsigned DEFAULT NULL,
+  `account_manager_id` int(10) unsigned DEFAULT NULL,
+  `notes` text DEFAULT NULL,
+  `created_by` int(10) unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_crm_client_code` (`company_id`,`client_code`),
+  KEY `ix_crm_client_company_name` (`company_id`,`name`),
+  KEY `ix_crm_client_department` (`department_id`),
+  KEY `ix_crm_client_manager` (`account_manager_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `crm_clients` WRITE;
+/*!40000 ALTER TABLE `crm_clients` DISABLE KEYS */;
+/*!40000 ALTER TABLE `crm_clients` ENABLE KEYS */;
+UNLOCK TABLES;
 DROP TABLE IF EXISTS `departments`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `departments` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `name` varchar(120) NOT NULL,
   `description` varchar(255) DEFAULT NULL,
   `is_active` tinyint(1) NOT NULL DEFAULT 1,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_department_company_name` (`company_id`,`name`)
-) ENGINE=InnoDB AUTO_INCREMENT=17 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `departments` WRITE;
 /*!40000 ALTER TABLE `departments` DISABLE KEYS */;
-INSERT INTO `departments` VALUES (1,'Benefits','Pension claims and benefit processing',1,'2026-08-15 22:00:27',1),(2,'Finance','Contributions, payouts and treasury',1,'2026-08-15 22:00:27',1),(3,'Records Management','Registry, retention and disposal',1,'2026-08-15 22:00:27',1),(4,'ICT','Systems and integrations',1,'2026-08-15 22:00:27',1),(5,'Human Resources','Staff administration',1,'2026-08-15 22:00:27',1);
 /*!40000 ALTER TABLE `departments` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `document_acl`;
@@ -212,44 +278,71 @@ DROP TABLE IF EXISTS `document_acl`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `document_acl` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `target_type` enum('folder','document') NOT NULL,
   `target_id` int(10) unsigned NOT NULL,
   `principal_type` enum('user','group') NOT NULL,
   `principal_id` int(10) unsigned NOT NULL,
-  `permission_level` enum('view','comment','edit','approve','full_control') NOT NULL,
+  `permission_level` enum('view','comment','edit','approve','full_control','custom') NOT NULL,
+  `capabilities` varchar(255) DEFAULT NULL,
   `granted_by` int(10) unsigned NOT NULL,
   `granted_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_acl_grantor` (`granted_by`),
   KEY `ix_acl_target` (`target_type`,`target_id`),
   KEY `ix_acl_principal` (`principal_type`,`principal_id`),
   KEY `ix_document_acl_company` (`company_id`),
   CONSTRAINT `fk_acl_grantor` FOREIGN KEY (`granted_by`) REFERENCES `users` (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=15 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `document_acl` WRITE;
 /*!40000 ALTER TABLE `document_acl` DISABLE KEYS */;
-INSERT INTO `document_acl` VALUES (11,'folder',11,'group',1,'view',10,'2026-08-19 19:58:27',1);
 /*!40000 ALTER TABLE `document_acl` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `document_comments`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `document_comments` (
+  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
+  `document_id` int(10) unsigned NOT NULL,
+  `user_id` int(10) unsigned NOT NULL,
+  `parent_id` bigint(20) unsigned DEFAULT NULL,
+  `body` text NOT NULL,
+  `kind` enum('comment','approval','rejection') NOT NULL DEFAULT 'comment',
+  `workflow_instance_id` bigint(20) unsigned DEFAULT NULL,
+  `workflow_step_id` int(10) unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `edited_at` datetime DEFAULT NULL,
+  `deleted_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `ix_doc_comments_document` (`document_id`,`created_at`),
+  KEY `ix_doc_comments_company` (`company_id`),
+  KEY `ix_doc_comments_instance` (`workflow_instance_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `document_comments` WRITE;
+/*!40000 ALTER TABLE `document_comments` DISABLE KEYS */;
+/*!40000 ALTER TABLE `document_comments` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `document_custom_fields`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `document_custom_fields` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `document_id` int(10) unsigned NOT NULL,
   `field_label` varchar(100) NOT NULL,
   `field_value` varchar(500) NOT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   KEY `ix_custom_field_document` (`document_id`),
   KEY `ix_document_custom_fields_company` (`company_id`),
   FULLTEXT KEY `ftx_custom_field_value` (`field_value`),
   CONSTRAINT `fk_custom_field_document` FOREIGN KEY (`document_id`) REFERENCES `documents` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `document_custom_fields` WRITE;
@@ -261,6 +354,7 @@ DROP TABLE IF EXISTS `document_encryption_keys`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `document_encryption_keys` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `document_version_id` int(10) unsigned NOT NULL,
   `key_encryption_key_id` int(10) unsigned NOT NULL,
   `algorithm` varchar(40) NOT NULL DEFAULT 'aes-256-gcm',
@@ -270,14 +364,13 @@ CREATE TABLE `document_encryption_keys` (
   `file_iv` varbinary(32) NOT NULL,
   `file_auth_tag` varbinary(32) NOT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `document_version_id` (`document_version_id`),
   KEY `fk_dek_kek` (`key_encryption_key_id`),
   KEY `ix_document_encryption_keys_company` (`company_id`),
   CONSTRAINT `fk_dek_kek` FOREIGN KEY (`key_encryption_key_id`) REFERENCES `key_encryption_keys` (`id`),
   CONSTRAINT `fk_dek_version` FOREIGN KEY (`document_version_id`) REFERENCES `document_versions` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `document_encryption_keys` WRITE;
@@ -304,7 +397,7 @@ CREATE TABLE `document_share_links` (
   KEY `ix_share_document` (`document_id`),
   CONSTRAINT `fk_share_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_share_document` FOREIGN KEY (`document_id`) REFERENCES `documents` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `document_share_links` WRITE;
@@ -316,6 +409,7 @@ DROP TABLE IF EXISTS `document_storage_objects`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `document_storage_objects` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `provider` enum('aws_s3','azure_blob','gcp_storage','local') NOT NULL,
   `bucket_or_container` varchar(190) NOT NULL,
   `object_key` varchar(500) NOT NULL,
@@ -325,11 +419,10 @@ CREATE TABLE `document_storage_objects` (
   `is_encrypted` tinyint(1) NOT NULL DEFAULT 1,
   `checksum_sha256` char(64) NOT NULL,
   `uploaded_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_storage_object` (`provider`,`bucket_or_container`,`object_key`(255)),
   KEY `ix_document_storage_objects_company` (`company_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `document_storage_objects` WRITE;
@@ -341,19 +434,18 @@ DROP TABLE IF EXISTS `document_types`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `document_types` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `name` varchar(120) NOT NULL,
   `code` varchar(20) NOT NULL,
-  `keywords` varchar(1000) DEFAULT NULL,
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_doctype_company_name` (`company_id`,`name`),
   UNIQUE KEY `uq_doctype_company_code` (`company_id`,`code`)
-) ENGINE=InnoDB AUTO_INCREMENT=9 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `document_types` WRITE;
 /*!40000 ALTER TABLE `document_types` DISABLE KEYS */;
-INSERT INTO `document_types` VALUES (1,'Claim — Retirement','PC',NULL,1),(2,'Claim — Ill Health','IH',NULL,1),(3,'Contribution Statement','CS',NULL,1),(4,'Payout Voucher','PV',NULL,1),(5,'Member Statement','MS',NULL,1),(7,'Imported / Unclassified','IMP',NULL,1),(8,'Smoke Test Type','SMK',NULL,1);
+INSERT INTO `document_types` VALUES (1,1,'General / Unclassified','IMP');
 /*!40000 ALTER TABLE `document_types` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `document_versions`;
@@ -361,6 +453,7 @@ DROP TABLE IF EXISTS `document_versions`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `document_versions` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `document_id` int(10) unsigned NOT NULL,
   `version_no` int(10) unsigned NOT NULL,
   `file_name` varchar(255) NOT NULL,
@@ -373,7 +466,6 @@ CREATE TABLE `document_versions` (
   `is_current` tinyint(1) NOT NULL DEFAULT 1,
   `created_by` int(10) unsigned NOT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_doc_version` (`document_id`,`version_no`),
   KEY `fk_ver_storage` (`storage_object_id`),
@@ -383,7 +475,7 @@ CREATE TABLE `document_versions` (
   CONSTRAINT `fk_ver_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_ver_document` FOREIGN KEY (`document_id`) REFERENCES `documents` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_ver_storage` FOREIGN KEY (`storage_object_id`) REFERENCES `document_storage_objects` (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `document_versions` WRITE;
@@ -395,14 +487,14 @@ DROP TABLE IF EXISTS `document_workflow_instances`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `document_workflow_instances` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `document_id` int(10) unsigned NOT NULL,
   `workflow_id` int(10) unsigned NOT NULL,
   `current_step_id` int(10) unsigned DEFAULT NULL,
-  `parent_instance_id` bigint(20) unsigned DEFAULT NULL,
   `status` enum('in_progress','approved','rejected','cancelled') NOT NULL DEFAULT 'in_progress',
+  `parent_instance_id` bigint(20) unsigned DEFAULT NULL,
   `started_at` datetime NOT NULL DEFAULT current_timestamp(),
   `completed_at` datetime DEFAULT NULL,
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_dwi_document` (`document_id`),
   KEY `fk_dwi_workflow` (`workflow_id`),
@@ -413,7 +505,7 @@ CREATE TABLE `document_workflow_instances` (
   CONSTRAINT `fk_dwi_parent_instance` FOREIGN KEY (`parent_instance_id`) REFERENCES `document_workflow_instances` (`id`),
   CONSTRAINT `fk_dwi_step` FOREIGN KEY (`current_step_id`) REFERENCES `workflow_steps` (`id`),
   CONSTRAINT `fk_dwi_workflow` FOREIGN KEY (`workflow_id`) REFERENCES `workflows` (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `document_workflow_instances` WRITE;
@@ -425,11 +517,13 @@ DROP TABLE IF EXISTS `documents`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `documents` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `record_no` varchar(40) NOT NULL,
   `title` varchar(255) NOT NULL,
   `document_type_id` int(10) unsigned NOT NULL,
   `folder_id` int(10) unsigned NOT NULL,
   `department_id` int(10) unsigned DEFAULT NULL,
+  `client_id` int(10) unsigned DEFAULT NULL,
   `member_number` varchar(40) DEFAULT NULL,
   `member_name` varchar(150) DEFAULT NULL,
   `classification` enum('public','internal','restricted','confidential') NOT NULL DEFAULT 'internal',
@@ -443,18 +537,19 @@ CREATE TABLE `documents` (
   `created_by` int(10) unsigned NOT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_doc_company_record_no` (`company_id`,`record_no`),
   KEY `fk_doc_type` (`document_type_id`),
   KEY `fk_doc_folder` (`folder_id`),
   KEY `fk_doc_dept` (`department_id`),
   KEY `fk_doc_retention` (`retention_class_id`),
-  KEY `fk_doc_owner` (`owner_id`),
   KEY `fk_doc_creator` (`created_by`),
   KEY `ix_doc_member` (`member_number`),
   KEY `ix_doc_status` (`status`),
   KEY `fk_doc_current_version` (`current_version_id`),
+  KEY `ix_documents_client` (`client_id`),
+  KEY `ix_documents_owner` (`owner_id`),
+  KEY `ix_documents_retention_class` (`company_id`,`retention_class_id`),
   FULLTEXT KEY `ftx_doc_title` (`title`),
   CONSTRAINT `fk_doc_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_doc_current_version` FOREIGN KEY (`current_version_id`) REFERENCES `document_versions` (`id`),
@@ -463,7 +558,7 @@ CREATE TABLE `documents` (
   CONSTRAINT `fk_doc_owner` FOREIGN KEY (`owner_id`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_doc_retention` FOREIGN KEY (`retention_class_id`) REFERENCES `retention_classes` (`id`),
   CONSTRAINT `fk_doc_type` FOREIGN KEY (`document_type_id`) REFERENCES `document_types` (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `documents` WRITE;
@@ -475,49 +570,48 @@ DROP TABLE IF EXISTS `folders`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `folders` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `parent_id` int(10) unsigned DEFAULT NULL,
   `name` varchar(150) NOT NULL,
   `path` varchar(500) NOT NULL,
   `department_id` int(10) unsigned DEFAULT NULL,
   `retention_class_id` int(10) unsigned DEFAULT NULL,
-  `created_by` int(10) unsigned DEFAULT NULL,
-  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   `storage_provider_id` varchar(30) DEFAULT NULL,
   `storage_prefix` varchar(255) DEFAULT NULL,
+  `created_by` int(10) unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_folder_path` (`company_id`,`path`),
   KEY `fk_folder_parent` (`parent_id`),
   KEY `fk_folder_dept` (`department_id`),
   KEY `fk_folder_retention` (`retention_class_id`),
-  KEY `fk_folder_creator` (`created_by`),
   KEY `fk_folder_storage` (`storage_provider_id`),
+  KEY `fk_folder_creator` (`created_by`),
   CONSTRAINT `fk_folder_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_folder_dept` FOREIGN KEY (`department_id`) REFERENCES `departments` (`id`),
   CONSTRAINT `fk_folder_parent` FOREIGN KEY (`parent_id`) REFERENCES `folders` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_folder_retention` FOREIGN KEY (`retention_class_id`) REFERENCES `retention_classes` (`id`),
   CONSTRAINT `fk_folder_storage` FOREIGN KEY (`storage_provider_id`) REFERENCES `integrations` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB AUTO_INCREMENT=16 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `folders` WRITE;
 /*!40000 ALTER TABLE `folders` DISABLE KEYS */;
-INSERT INTO `folders` VALUES (1,NULL,'Pension Claims','Pension Claims',1,NULL,10,'2026-08-15 23:21:04',1,NULL,NULL),(6,NULL,'James','James',NULL,NULL,10,'2026-08-19 15:15:24',1,NULL,NULL),(11,NULL,'July-end-26','July-end-26',NULL,NULL,10,'2026-08-19 19:57:53',1,NULL,NULL),(12,NULL,'Smoke Test Folder','Smoke Test Folder',NULL,NULL,10,'2026-08-20 19:18:49',1,NULL,NULL);
 /*!40000 ALTER TABLE `folders` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `group_members`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `group_members` (
+  `company_id` int(10) unsigned NOT NULL,
   `group_id` int(10) unsigned NOT NULL,
   `user_id` int(10) unsigned NOT NULL,
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`group_id`,`user_id`),
   KEY `fk_gm_user` (`user_id`),
   KEY `ix_group_members_company` (`company_id`),
   CONSTRAINT `fk_gm_group` FOREIGN KEY (`group_id`) REFERENCES `groups` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_gm_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `group_members` WRITE;
@@ -529,18 +623,17 @@ DROP TABLE IF EXISTS `groups`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `groups` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `name` varchar(120) NOT NULL,
   `description` varchar(255) DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_group_company_name` (`company_id`,`name`)
-) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `groups` WRITE;
 /*!40000 ALTER TABLE `groups` DISABLE KEYS */;
-INSERT INTO `groups` VALUES (1,'Finance Reviewers','Ad-hoc finance approval group','2026-08-16 04:09:55',1);
 /*!40000 ALTER TABLE `groups` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `integrations`;
@@ -548,6 +641,7 @@ DROP TABLE IF EXISTS `integrations`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `integrations` (
   `id` varchar(30) NOT NULL,
+  `company_id` int(10) unsigned NOT NULL,
   `name` varchar(150) NOT NULL,
   `description` varchar(255) DEFAULT NULL,
   `endpoint` varchar(255) DEFAULT NULL,
@@ -556,15 +650,14 @@ CREATE TABLE `integrations` (
   `last_sync_at` datetime DEFAULT NULL,
   `stats_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`stats_json`)),
   `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
-  KEY `ix_integrations_company` (`company_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  KEY `ix_integration_company` (`company_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `integrations` WRITE;
 /*!40000 ALTER TABLE `integrations` DISABLE KEYS */;
-INSERT INTO `integrations` VALUES ('ad','Active Directory','Single sign-on & group membership','ldaps://dc01.pspf.local:636','disconnected','{\"url\": \"ldaps://dc01.pspf.local:636\", \"bindDN\": \"\", \"searchBase\": \"dc=pspf,dc=local\", \"searchFilter\": \"(&(objectClass=user)(mail={{email}}))\", \"tlsRejectUnauthorized\": true, \"enabled\": false}',NULL,NULL,'2026-09-24 00:53:58',1),('aws_s3','AWS S3','Primary encrypted document store','s3.af-south-1.amazonaws.com/pspf-edms-dr','disconnected',NULL,NULL,NULL,'2026-09-24 00:53:58',1),('azure_blob','Azure Blob Storage','Secondary / DR document store',NULL,'disconnected',NULL,NULL,NULL,'2026-09-24 00:53:58',1),('email_intake','Email Intake','Polls a mailbox for new messages with attachments',NULL,'disconnected','{\"host\":\"\",\"port\":993,\"user\":\"\",\"mailbox\":\"INBOX\",\"pollIntervalMinutes\":10,\"enabled\":false}',NULL,NULL,'2026-09-24 00:52:56',1),('ftp','FTP Intake','Polls a remote FTP/SFTP directory for new documents',NULL,'disconnected','{\"host\": \"\", \"port\": 21, \"user\": \"\", \"path\": \"/\", \"pollIntervalMinutes\": 15, \"enabled\": false}',NULL,NULL,'2026-09-24 00:53:58',1),('gcp_storage','Google Cloud Storage','Alternate document store',NULL,'disconnected',NULL,NULL,NULL,'2026-09-24 00:53:58',1),('hris','HRIS — Government Payroll','Member service records & exits','sftp://payroll.gov.sz/exports','disconnected',NULL,NULL,NULL,'2026-09-24 00:53:58',1),('local','Local disk (dev)','Filesystem fallback for local/XAMPP development',NULL,'disconnected',NULL,NULL,NULL,'2026-09-24 00:53:58',1),('sms','SMS Gateway (Vonage)','MFA one-time codes and alert delivery','rest.nexmo.com','disconnected','{\"provider\": \"vonage\", \"from\": \"PSPFEDMS\", \"enabled\": true}',NULL,NULL,'2026-09-24 00:53:58',1),('smtp','E-mail & notifications','Approval alerts, statement delivery','smtp.pspf.co.sz:587','disconnected',NULL,NULL,NULL,'2026-09-24 00:53:58',1),('watched_folder','Watched Folder','Auto-captures files dropped into a local intake directory',NULL,'disconnected','{\"path\": \"\", \"pollIntervalSeconds\": 20, \"enabled\": true}',NULL,NULL,'2026-09-24 00:53:58',1);
+INSERT INTO `integrations` VALUES ('ad',1,'Active Directory','Single sign-on & group membership',NULL,'disconnected','{\"url\": \"\", \"bindDN\": \"\", \"searchBase\": \"\", \"searchFilter\": \"(&(objectClass=user)(mail={{email}}))\", \"tlsRejectUnauthorized\": true, \"enabled\": false}',NULL,NULL,'2026-12-05 22:50:42'),('aws_s3',1,'AWS S3','Encrypted document store',NULL,'disconnected',NULL,NULL,NULL,'2026-12-05 22:50:42'),('azure_blob',1,'Azure Blob Storage','Encrypted document store',NULL,'disconnected',NULL,NULL,NULL,'2026-12-05 22:50:42'),('email_intake',1,'Email Intake','Polls a mailbox for new messages with attachments - also the landing point for a network scanner\'s \"scan to email\" feature',NULL,'disconnected','{\"host\": \"\", \"port\": 993, \"user\": \"\", \"mailbox\": \"INBOX\", \"pollIntervalMinutes\": 10, \"enabled\": false}',NULL,NULL,'2026-12-05 22:50:42'),('ftp',1,'FTP Intake','Polls a remote FTP/SFTP directory for new documents',NULL,'disconnected','{\"host\": \"\", \"port\": 21, \"user\": \"\", \"path\": \"/\", \"pollIntervalMinutes\": 15, \"enabled\": false}',NULL,NULL,'2026-12-05 22:50:42'),('gcp_storage',1,'Google Cloud Storage','Encrypted document store',NULL,'disconnected',NULL,NULL,NULL,'2026-12-05 22:50:42'),('local',1,'Local disk','Documents stored on this server\'s disk',NULL,'connected',NULL,NULL,NULL,'2026-12-05 22:50:42'),('sms',1,'SMS Gateway','MFA one-time codes and alert delivery',NULL,'disconnected','{\"provider\": \"vonage\", \"from\": \"MTNEDMS\", \"enabled\": false}',NULL,NULL,'2026-12-05 22:50:42'),('smtp',1,'E-mail & notifications','Approval alerts and notifications',NULL,'disconnected',NULL,NULL,NULL,'2026-12-05 22:50:42'),('watched_folder',1,'Watched Folder','Auto-captures files dropped into a local intake directory - also the landing point for a network scanner\'s \"scan to folder\" feature',NULL,'disconnected','{\"path\": \"\", \"pollIntervalSeconds\": 20, \"enabled\": true}',NULL,NULL,'2026-12-05 22:50:42'),('webhook',1,'Outbound Webhook','Pushes document counts and recent activity to an external system',NULL,'disconnected','{\"url\": \"\", \"pollIntervalMinutes\": 15, \"enabled\": false}',NULL,NULL,'2026-12-05 22:50:42');
 /*!40000 ALTER TABLE `integrations` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `key_encryption_keys`;
@@ -572,29 +665,45 @@ DROP TABLE IF EXISTS `key_encryption_keys`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `key_encryption_keys` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `kek_version` varchar(40) NOT NULL,
   `provider` enum('env','aws_kms','azure_key_vault','gcp_kms') NOT NULL DEFAULT 'env',
   `kms_key_reference` varchar(255) DEFAULT NULL,
   `is_active` tinyint(1) NOT NULL DEFAULT 1,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   `rotated_at` datetime DEFAULT NULL,
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `kek_version` (`kek_version`),
   KEY `ix_key_encryption_keys_company` (`company_id`)
-) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `key_encryption_keys` WRITE;
 /*!40000 ALTER TABLE `key_encryption_keys` DISABLE KEYS */;
-INSERT INTO `key_encryption_keys` VALUES (1,'kek-local-dev-1','env',NULL,1,'2026-08-15 22:00:27',NULL,1);
+INSERT INTO `key_encryption_keys` VALUES (1,1,'kek-local-dev-1','env',NULL,1,'2026-12-05 22:50:42',NULL);
 /*!40000 ALTER TABLE `key_encryption_keys` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `license_state`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `license_state` (
+  `id` tinyint(3) unsigned NOT NULL,
+  `payload` mediumtext NOT NULL,
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `license_state` WRITE;
+/*!40000 ALTER TABLE `license_state` DISABLE KEYS */;
+/*!40000 ALTER TABLE `license_state` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `notifications`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `notifications` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `user_id` int(10) unsigned NOT NULL,
   `type` varchar(60) NOT NULL,
   `title` varchar(190) NOT NULL,
@@ -603,12 +712,11 @@ CREATE TABLE `notifications` (
   `related_record_id` varchar(60) DEFAULT NULL,
   `is_read` tinyint(1) NOT NULL DEFAULT 0,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_notif_user` (`user_id`),
   KEY `ix_notifications_company` (`company_id`),
   CONSTRAINT `fk_notif_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `notifications` WRITE;
@@ -620,6 +728,7 @@ DROP TABLE IF EXISTS `otp_codes`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `otp_codes` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `user_id` int(10) unsigned NOT NULL,
   `channel` enum('sms','email') NOT NULL,
   `purpose` enum('login_mfa','password_reset','email_verify') NOT NULL,
@@ -628,12 +737,11 @@ CREATE TABLE `otp_codes` (
   `consumed_at` datetime DEFAULT NULL,
   `attempts` tinyint(3) unsigned NOT NULL DEFAULT 0,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_otp_user` (`user_id`),
   KEY `ix_otp_codes_company` (`company_id`),
   CONSTRAINT `fk_otp_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `otp_codes` WRITE;
@@ -656,7 +764,7 @@ CREATE TABLE `platform_admin_audit_log` (
   KEY `ix_paal_company` (`company_id`),
   KEY `ix_paal_created` (`created_at`),
   CONSTRAINT `fk_paal_admin` FOREIGN KEY (`platform_admin_id`) REFERENCES `platform_admins` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `platform_admin_audit_log` WRITE;
@@ -678,7 +786,7 @@ CREATE TABLE `platform_admin_sessions` (
   PRIMARY KEY (`id`),
   KEY `fk_pasession_admin` (`platform_admin_id`),
   CONSTRAINT `fk_pasession_admin` FOREIGN KEY (`platform_admin_id`) REFERENCES `platform_admins` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `platform_admin_sessions` WRITE;
@@ -703,7 +811,7 @@ CREATE TABLE `platform_admins` (
   `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
   PRIMARY KEY (`id`),
   UNIQUE KEY `email` (`email`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `platform_admins` WRITE;
@@ -762,6 +870,7 @@ DROP TABLE IF EXISTS `retention_classes`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `retention_classes` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `code` varchar(20) NOT NULL,
   `name` varchar(150) NOT NULL,
   `retention_years` smallint(5) unsigned NOT NULL,
@@ -769,35 +878,38 @@ CREATE TABLE `retention_classes` (
   `disposal_action` enum('destroy','archive','transfer_to_national_archives','review') NOT NULL DEFAULT 'review',
   `requires_records_manager_approval` tinyint(1) NOT NULL DEFAULT 1,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_retention_company_code` (`company_id`,`code`)
-) ENGINE=InnoDB AUTO_INCREMENT=7 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `retention_classes` WRITE;
 /*!40000 ALTER TABLE `retention_classes` DISABLE KEYS */;
-INSERT INTO `retention_classes` VALUES (1,'RC-CLAIM-7','Pension claim records',1,'record declared final','transfer_to_national_archives',1,'2026-08-15 22:00:27',1),(2,'RC-CONTRIB-10','Contribution records',10,'record declared final','archive',1,'2026-08-15 22:00:27',1),(3,'RC-PAYOUT-7','Payout records',7,'record declared final','archive',1,'2026-08-15 22:00:27',1),(4,'RC-GOV-PERM','Governance / permanent records',99,'record declared final','review',1,'2026-08-15 22:00:27',1),(6,'SMK-1','Smoke Test Retention',5,'record declared final','review',1,'2026-08-20 19:19:51',1);
 /*!40000 ALTER TABLE `retention_classes` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `role_module_permissions`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `role_module_permissions` (
+  `company_id` int(10) unsigned NOT NULL,
   `role_id` int(10) unsigned NOT NULL,
   `module` varchar(60) NOT NULL,
   `can_view` tinyint(1) NOT NULL DEFAULT 0,
   `can_edit` tinyint(1) NOT NULL DEFAULT 0,
-  `company_id` int(10) unsigned NOT NULL,
+  `can_create` tinyint(1) NOT NULL DEFAULT 0,
+  `can_delete` tinyint(1) NOT NULL DEFAULT 0,
+  `can_export` tinyint(1) NOT NULL DEFAULT 0,
+  `can_configure` tinyint(1) NOT NULL DEFAULT 0,
+  `actions_migrated` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`role_id`,`module`),
   KEY `ix_role_module_permissions_company` (`company_id`),
   CONSTRAINT `fk_rmp_role` FOREIGN KEY (`role_id`) REFERENCES `roles` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `role_module_permissions` WRITE;
 /*!40000 ALTER TABLE `role_module_permissions` DISABLE KEYS */;
-INSERT INTO `role_module_permissions` VALUES (1,'approvals',1,1,1),(1,'capture',1,1,1),(1,'repository',1,1,1),(1,'versions',1,1,1),(1,'viewer',1,1,1),(2,'approvals',1,1,1),(2,'reports',1,0,1),(2,'repository',1,0,1),(2,'viewer',1,0,1),(3,'approvals',1,1,1),(3,'reports',1,0,1),(3,'repository',1,0,1),(3,'viewer',1,0,1),(4,'audit',1,0,1),(4,'departments',1,0,1),(4,'permissions',1,1,1),(4,'reports',1,0,1),(4,'repository',1,1,1),(4,'retention',1,1,1),(4,'settings',1,0,1),(4,'users',1,0,1),(4,'versions',1,1,1),(4,'viewer',1,1,1),(4,'workflow',1,1,1),(5,'approvals',1,1,1),(5,'audit',1,1,1),(5,'backup',1,1,1),(5,'capture',1,1,1),(5,'departments',1,1,1),(5,'indexing',1,1,1),(5,'integrations',1,1,1),(5,'permissions',1,1,1),(5,'reports',1,1,1),(5,'repository',1,1,1),(5,'retention',1,1,1),(5,'settings',1,1,1),(5,'users',1,1,1),(5,'versions',1,1,1),(5,'viewer',1,1,1),(5,'workflow',1,1,1),(6,'audit',1,0,1),(6,'reports',1,0,1),(6,'repository',1,0,1),(6,'viewer',1,0,1);
+INSERT INTO `role_module_permissions` VALUES (1,1,'approvals',1,1,1,1,1,1,1),(1,1,'capture',1,1,1,0,1,1,1),(1,1,'clients',1,1,1,0,1,0,1),(1,1,'comments',1,1,1,0,1,0,1),(1,1,'repository',1,1,1,1,1,1,1),(1,1,'versions',1,1,1,1,1,1,1),(1,1,'viewer',1,1,1,1,1,1,1),(1,2,'approvals',1,1,1,1,1,1,1),(1,2,'clients',1,0,0,0,1,0,1),(1,2,'comments',1,0,0,0,1,0,1),(1,2,'reports',1,0,0,0,1,0,1),(1,2,'repository',1,0,0,0,1,0,1),(1,2,'viewer',1,0,0,0,1,0,1),(1,3,'approvals',1,1,1,1,1,1,1),(1,3,'clients',1,0,0,0,1,0,1),(1,3,'comments',1,0,0,0,1,0,1),(1,3,'reports',1,0,0,0,1,0,1),(1,3,'repository',1,0,0,0,1,0,1),(1,3,'viewer',1,0,0,0,1,0,1),(1,4,'audit',1,0,0,0,1,0,1),(1,4,'clients',1,1,1,1,1,0,1),(1,4,'comments',1,1,1,1,1,0,1),(1,4,'departments',1,0,0,0,1,0,1),(1,4,'indexing',1,1,1,1,1,1,1),(1,4,'people',1,0,0,0,1,0,1),(1,4,'permissions',1,1,1,1,1,1,1),(1,4,'reports',1,0,0,0,1,0,1),(1,4,'repository',1,1,1,1,1,1,1),(1,4,'retention',1,1,1,1,1,1,1),(1,4,'settings',1,0,0,0,1,0,1),(1,4,'users',1,0,0,0,1,0,1),(1,4,'versions',1,1,1,1,1,1,1),(1,4,'viewer',1,1,1,1,1,1,1),(1,4,'workflow',1,1,1,1,1,1,1),(1,5,'approvals',1,1,1,1,1,1,1),(1,5,'audit',1,1,1,1,1,1,1),(1,5,'backup',1,1,1,1,1,1,1),(1,5,'capture',1,1,1,1,1,1,1),(1,5,'clients',1,1,1,1,1,1,1),(1,5,'comments',1,1,1,1,1,1,1),(1,5,'departments',1,1,1,1,1,1,1),(1,5,'indexing',1,1,1,1,1,1,1),(1,5,'integrations',1,1,1,1,1,1,1),(1,5,'people',1,1,1,1,1,1,1),(1,5,'permissions',1,1,1,1,1,1,1),(1,5,'reports',1,1,1,1,1,1,1),(1,5,'repository',1,1,1,1,1,1,1),(1,5,'retention',1,1,1,1,1,1,1),(1,5,'settings',1,1,1,1,1,1,1),(1,5,'users',1,1,1,1,1,1,1),(1,5,'versions',1,1,1,1,1,1,1),(1,5,'viewer',1,1,1,1,1,1,1),(1,5,'workflow',1,1,1,1,1,1,1),(1,6,'audit',1,0,0,0,1,0,1),(1,6,'clients',1,0,0,0,1,0,1),(1,6,'comments',1,0,0,0,1,0,1),(1,6,'reports',1,0,0,0,1,0,1),(1,6,'repository',1,0,0,0,1,0,1),(1,6,'viewer',1,0,0,0,1,0,1);
 /*!40000 ALTER TABLE `role_module_permissions` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `roles`;
@@ -805,20 +917,22 @@ DROP TABLE IF EXISTS `roles`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `roles` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `name` varchar(80) NOT NULL,
   `description` varchar(255) DEFAULT NULL,
   `mfa_required` tinyint(1) NOT NULL DEFAULT 0,
   `is_system_role` tinyint(1) NOT NULL DEFAULT 0,
+  `data_scope` enum('own','department','company') NOT NULL DEFAULT 'company',
+  `config_scope` enum('none','own_department','company') NOT NULL DEFAULT 'none',
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_role_company_name` (`company_id`,`name`)
-) ENGINE=InnoDB AUTO_INCREMENT=21 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=7 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `roles` WRITE;
 /*!40000 ALTER TABLE `roles` DISABLE KEYS */;
-INSERT INTO `roles` VALUES (1,'Records Officer','Captures and indexes records',0,0,'2026-08-15 22:00:27',1),(2,'Approving Manager','Approves claims and workflow steps',0,0,'2026-08-15 22:00:27',1),(3,'Finance Officer','Handles payouts and contributions',1,0,'2026-08-15 22:00:27',1),(4,'Records Manager','Owns retention schedules and ACL exceptions',1,1,'2026-08-15 22:00:27',1),(5,'System Administrator','Full system configuration access',1,1,'2026-08-15 22:00:27',1),(6,'Internal Auditor','Read-only access to audit trail and reports',1,0,'2026-08-15 22:00:27',1);
+INSERT INTO `roles` VALUES (1,1,'Records Officer','Captures and indexes records',0,0,'company','none','2026-12-05 22:50:42'),(2,1,'Approving Manager','Approves records and workflow steps',1,0,'company','none','2026-12-05 22:50:42'),(3,1,'Finance Officer','Finance records and approvals',1,0,'company','none','2026-12-05 22:50:42'),(4,1,'Records Manager','Owns retention schedules and ACL exceptions',1,1,'company','own_department','2026-12-05 22:50:42'),(5,1,'System Administrator','Full system configuration access',1,1,'company','company','2026-12-05 22:50:42'),(6,1,'Internal Auditor','Read-only access to audit trail and reports',1,0,'company','none','2026-12-05 22:50:42');
 /*!40000 ALTER TABLE `roles` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `system_settings`;
@@ -826,18 +940,18 @@ DROP TABLE IF EXISTS `system_settings`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `system_settings` (
   `setting_key` varchar(80) NOT NULL,
+  `company_id` int(10) unsigned NOT NULL,
   `setting_value` varchar(500) DEFAULT NULL,
   `description` varchar(255) DEFAULT NULL,
   `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`setting_key`),
-  KEY `ix_system_settings_company` (`company_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+  KEY `ix_setting_company` (`company_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `system_settings` WRITE;
 /*!40000 ALTER TABLE `system_settings` DISABLE KEYS */;
-INSERT INTO `system_settings` VALUES ('active_storage_provider','aws_s3','Default cloud storage provider for new uploads','2026-08-20 16:52:10',1),('active_watermark_template_id','1',NULL,'2026-09-24 00:01:22',1),('audit_chain_anchor_hash',NULL,'Hash of the last audit entry removed by retention — where hash-chain verification starts. Managed automatically.','2026-09-24 00:24:38',1),('audit_retention_days','0','How many days audit entries are kept (0 = forever, otherwise at least 90). Older entries are deleted daily.','2026-09-24 00:48:04',1),('backup_schedule_enabled','false','Run an automatic nightly database backup','2026-08-20 16:52:10',1),('backup_schedule_hour','2','Hour of day (0-23, server local time) the automatic nightly backup runs','2026-08-20 16:52:10',1),('bulk_export_limit','500','Block bulk export above this many records without override','2026-08-20 16:52:10',1),('confidential_reason_required','true','Confidential records require a stated reason to open','2026-08-20 16:52:10',1),('license_key','7a8b892a-8813-4c91-966e-d6685b73d30b','The license key this deployment was activated with — verified live against DocSecure\'s licensing platform on every check','2026-09-23 23:15:07',1),('redact_bank_numbers','true','Mask bank account numbers for non-Finance roles','2026-08-20 16:52:10',1),('storage_capacity_bytes','107374182400','Total provisioned storage capacity in bytes, shown on the Dashboard (default 100 GB)','2026-08-20 16:52:10',1),('storage_capacity_bytes_aws_s3','0','Provisioned capacity in bytes of the AWS S3 storage location, shown on the Dashboard (0 = not set)','2026-09-23 21:10:11',1),('storage_capacity_bytes_azure_blob','0','Provisioned capacity in bytes of the Azure Blob storage location, shown on the Dashboard (0 = not set)','2026-09-23 21:10:11',1),('storage_capacity_bytes_gcp_storage','0','Provisioned capacity in bytes of the Google Cloud Storage location, shown on the Dashboard (0 = not set)','2026-09-23 21:10:11',1),('storage_capacity_bytes_local','0','Capacity in bytes of the Local disk storage location, shown on the Dashboard (0 = use the disk\'s own size)','2026-09-23 21:10:11',1),('watermark_downloads','false','Watermark every download with user and timestamp','2026-09-23 23:20:34',1);
+INSERT INTO `system_settings` VALUES ('active_storage_provider',1,'local','Default cloud storage provider for new uploads','2026-12-05 22:50:42'),('audit_chain_anchor_hash',1,NULL,'Hash of the last audit entry removed by retention — where hash-chain verification starts. Managed automatically.','2026-12-05 22:50:42'),('audit_retention_days',1,'0','How many days audit entries are kept (0 = forever, otherwise at least 90). Older entries are deleted daily.','2026-12-05 22:50:42'),('backup_schedule_enabled',1,'false','Run an automatic nightly database backup','2026-12-05 22:50:42'),('backup_schedule_hour',1,'2','Hour of day (0-23, server local time) the automatic nightly backup runs','2026-12-05 22:50:42'),('bulk_export_limit',1,'500','Block bulk export above this many records without override','2026-12-05 22:50:42'),('confidential_reason_required',1,'true','Confidential records require a stated reason to open','2026-12-05 22:50:42'),('embed_approval_signatures',1,'false','When a signature-required approval step is approved, stamp the signature directly onto the document (as a new version), not just the approval record','2026-12-05 22:50:42'),('license_key',1,NULL,'The license key this deployment was activated with — verified live against Docsecure\'s licensing platform on every check','2026-12-05 22:50:42'),('ocr_engine',1,'builtin','Default OCR engine: builtin (Tesseract on the server) or naps2 (NAPS2 OCR at scan time, and on the server when NAPS2 is installed there)','2026-12-05 22:50:42'),('ocr_language',1,'eng','OCR language code(s), e.g. eng or eng+por','2026-12-05 22:50:42'),('redact_bank_numbers',1,'true','Mask bank account numbers for non-Finance roles','2026-12-05 22:50:42'),('scan_bridge_url',1,'http://127.0.0.1:7820','Address of the NAPS2 scan bridge on each scanning PC (see /local-agent)','2026-12-05 22:50:42'),('storage_capacity_bytes',1,'107374182400','Total provisioned storage capacity in bytes, shown on the Dashboard (default 100 GB)','2026-12-05 22:50:42'),('storage_capacity_bytes_aws_s3',1,'0','Provisioned capacity in bytes of the AWS S3 storage location, shown on the Dashboard (0 = not set)','2026-12-05 22:50:42'),('storage_capacity_bytes_azure_blob',1,'0','Provisioned capacity in bytes of the Azure Blob storage location, shown on the Dashboard (0 = not set)','2026-12-05 22:50:42'),('storage_capacity_bytes_gcp_storage',1,'0','Provisioned capacity in bytes of the Google Cloud Storage location, shown on the Dashboard (0 = not set)','2026-12-05 22:50:42'),('storage_capacity_bytes_local',1,'0','Capacity in bytes of the Local disk storage location, shown on the Dashboard (0 = use the disk\'s own size)','2026-12-05 22:50:42'),('watermark_downloads',1,'true','Watermark every download with user and timestamp','2026-12-05 22:50:42');
 /*!40000 ALTER TABLE `system_settings` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `user_mfa_methods`;
@@ -845,6 +959,7 @@ DROP TABLE IF EXISTS `user_mfa_methods`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `user_mfa_methods` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `user_id` int(10) unsigned NOT NULL,
   `method_type` enum('totp','sms','webauthn','backup_codes') NOT NULL,
   `secret_encrypted` varbinary(512) DEFAULT NULL,
@@ -856,17 +971,15 @@ CREATE TABLE `user_mfa_methods` (
   `is_primary` tinyint(1) NOT NULL DEFAULT 0,
   `is_verified` tinyint(1) NOT NULL DEFAULT 0,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_user_method` (`user_id`,`method_type`),
   KEY `ix_user_mfa_methods_company` (`company_id`),
   CONSTRAINT `fk_mfa_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB AUTO_INCREMENT=27 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `user_mfa_methods` WRITE;
 /*!40000 ALTER TABLE `user_mfa_methods` DISABLE KEYS */;
-INSERT INTO `user_mfa_methods` VALUES (13,10,'totp','OJHDYODUMISSSUZIKJDUE5TCPVSSUZ2G',NULL,NULL,NULL,NULL,NULL,1,1,'2026-08-17 12:38:43',1),(14,10,'backup_codes',NULL,NULL,NULL,NULL,NULL,'[\"$2a$10$WplcT8v17Ka14V9fe0IQ7uhbU2vaBPgEpxWSmo0LmzUGi/Li6HFhC\",\"$2a$10$pddrneAPKUVtSoaCcLk/PONU3CW2bngXWwRvegZIojGVjgD7MIgi.\",\"$2a$10$9kf/y/Mz7tWaFtHYSJ9wiuQNlPTyYZY.B6RxEuk7nLer2V9cbTVUO\",\"$2a$10$nyp5pHkaOHmQ6.9SNIWpmO0csuQwixLEHxm6bc.0K1goPPifum/ay\",\"$2a$10$/B9IgQYbMxzfx32vca1vSuYuGNmIOJeTYz5yTYKWC6O.hT8GMNg96\",\"$2a$10$vPIiHTXIJYeUH62Z08VveuqI5fitX/7A9YPXyQ0k5pntNAK1./ZUe\",\"$2a$10$lChPIzcFWe3lfee30a0VG.ccINaIkhsNwFX.rez6iFEsmuHXhNaXK\",\"$2a$10$lmyN9bfrHuDYy4F2i1UllugXv/xZOyxpWjicT.RVClQg/F2D2pG7.\"]',0,1,'2026-08-17 12:38:51',1);
 /*!40000 ALTER TABLE `user_mfa_methods` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `user_preferences`;
@@ -874,19 +987,19 @@ DROP TABLE IF EXISTS `user_preferences`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `user_preferences` (
   `user_id` int(10) unsigned NOT NULL,
+  `company_id` int(10) unsigned NOT NULL,
   `theme_mode` enum('system','light','dark') NOT NULL DEFAULT 'system',
   `density` enum('comfortable','compact') NOT NULL DEFAULT 'comfortable',
+  `ui_config` mediumtext DEFAULT NULL,
   `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`user_id`),
   KEY `ix_user_preferences_company` (`company_id`),
   CONSTRAINT `fk_prefs_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `user_preferences` WRITE;
 /*!40000 ALTER TABLE `user_preferences` DISABLE KEYS */;
-INSERT INTO `user_preferences` VALUES (10,'light','comfortable','2026-08-20 16:52:11',1);
 /*!40000 ALTER TABLE `user_preferences` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `user_sessions`;
@@ -894,6 +1007,7 @@ DROP TABLE IF EXISTS `user_sessions`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `user_sessions` (
   `id` char(36) NOT NULL,
+  `company_id` int(10) unsigned NOT NULL,
   `user_id` int(10) unsigned NOT NULL,
   `refresh_token_hash` char(64) NOT NULL,
   `user_agent` varchar(255) DEFAULT NULL,
@@ -902,12 +1016,11 @@ CREATE TABLE `user_sessions` (
   `expires_at` datetime NOT NULL,
   `revoked_at` datetime DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_session_user` (`user_id`),
-  KEY `ix_user_sessions_company` (`company_id`),
+  KEY `ix_session_company` (`company_id`),
   CONSTRAINT `fk_session_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `user_sessions` WRITE;
@@ -947,18 +1060,18 @@ DROP TABLE IF EXISTS `user_social_identities`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `user_social_identities` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `user_id` int(10) unsigned NOT NULL,
   `provider` enum('google','microsoft','active_directory') NOT NULL,
   `provider_user_id` varchar(190) NOT NULL,
   `provider_email` varchar(190) DEFAULT NULL,
   `raw_profile_json` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`raw_profile_json`)),
   `linked_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_provider_identity` (`company_id`,`provider`,`provider_user_id`),
   KEY `fk_social_user` (`user_id`),
   CONSTRAINT `fk_social_user` FOREIGN KEY (`user_id`) REFERENCES `users` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `user_social_identities` WRITE;
@@ -970,6 +1083,7 @@ DROP TABLE IF EXISTS `users`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `users` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `staff_number` varchar(40) DEFAULT NULL,
   `full_name` varchar(150) NOT NULL,
   `email` varchar(190) NOT NULL,
@@ -987,7 +1101,6 @@ CREATE TABLE `users` (
   `password_changed_at` datetime DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_users_company_email` (`company_id`,`email`),
   UNIQUE KEY `uq_users_company_staff_number` (`company_id`,`staff_number`),
@@ -995,12 +1108,12 @@ CREATE TABLE `users` (
   KEY `fk_users_department` (`department_id`),
   CONSTRAINT `fk_users_department` FOREIGN KEY (`department_id`) REFERENCES `departments` (`id`),
   CONSTRAINT `fk_users_role` FOREIGN KEY (`role_id`) REFERENCES `roles` (`id`)
-) ENGINE=InnoDB AUTO_INCREMENT=14 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `users` WRITE;
 /*!40000 ALTER TABLE `users` DISABLE KEYS */;
-INSERT INTO `users` VALUES (7,NULL,'System Intake','system.intake@pspf.local',NULL,NULL,1,NULL,0,0,0,0,NULL,NULL,NULL,NULL,'2026-08-16 22:54:43','2026-08-20 16:52:03',1),(10,NULL,'Celimpihlo Dlamini','admin@test.com','+26876908653','$2a$12$aweH4PExdCNO.X2trkKHTO6m/oe35MYmK/KOQPn0rgXoTJrmymwFy',5,4,1,0,0,1,NULL,'2026-09-23 23:16:33','::ffff:127.0.0.1','2026-08-17 12:23:32','2026-08-17 12:23:32','2026-09-23 23:16:33',1);
+INSERT INTO `users` VALUES (1,1,NULL,'System Administrator','admin@test.com',NULL,'$2a$12$2rG/XKRhMvuSqUYUv0chgOaX4SsYlg2eRWSGWhXC1PiPjSw4CueCW',5,NULL,1,0,0,0,NULL,NULL,NULL,'2026-12-05 22:50:42','2026-12-05 22:50:42','2026-12-05 22:50:42');
 /*!40000 ALTER TABLE `users` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `watermark_templates`;
@@ -1015,12 +1128,11 @@ CREATE TABLE `watermark_templates` (
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_watermark_company_label` (`company_id`,`label`)
-) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `watermark_templates` WRITE;
 /*!40000 ALTER TABLE `watermark_templates` DISABLE KEYS */;
-INSERT INTO `watermark_templates` VALUES (1,1,'Internal Document','Internal Only',10,'2026-09-24 00:01:20');
 /*!40000 ALTER TABLE `watermark_templates` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `workflow_approval_signatures`;
@@ -1055,6 +1167,7 @@ DROP TABLE IF EXISTS `workflow_approvals`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `workflow_approvals` (
   `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `instance_id` bigint(20) unsigned NOT NULL,
   `step_id` int(10) unsigned NOT NULL,
   `approver_id` int(10) unsigned NOT NULL,
@@ -1063,7 +1176,6 @@ CREATE TABLE `workflow_approvals` (
   `decided_at` datetime DEFAULT NULL,
   `escalated_at` datetime DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   PRIMARY KEY (`id`),
   KEY `fk_appr_instance` (`instance_id`),
   KEY `fk_appr_step` (`step_id`),
@@ -1072,7 +1184,7 @@ CREATE TABLE `workflow_approvals` (
   CONSTRAINT `fk_appr_instance` FOREIGN KEY (`instance_id`) REFERENCES `document_workflow_instances` (`id`) ON DELETE CASCADE,
   CONSTRAINT `fk_appr_step` FOREIGN KEY (`step_id`) REFERENCES `workflow_steps` (`id`),
   CONSTRAINT `fk_appr_user` FOREIGN KEY (`approver_id`) REFERENCES `users` (`id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `workflow_approvals` WRITE;
@@ -1084,6 +1196,7 @@ DROP TABLE IF EXISTS `workflow_steps`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `workflow_steps` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `workflow_id` int(10) unsigned NOT NULL,
   `step_order` smallint(5) unsigned NOT NULL,
   `step_name` varchar(150) NOT NULL,
@@ -1092,26 +1205,24 @@ CREATE TABLE `workflow_steps` (
   `sla_days` smallint(5) unsigned NOT NULL DEFAULT 2,
   `escalation_role_id` int(10) unsigned DEFAULT NULL,
   `sub_workflow_id` int(10) unsigned DEFAULT NULL,
-  `company_id` int(10) unsigned NOT NULL,
   `requires_signature` tinyint(1) NOT NULL DEFAULT 0,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_wf_step_order` (`workflow_id`,`step_order`),
   KEY `fk_wfs_role` (`role_id`),
+  KEY `fk_wfs_assignee` (`assignee_user_id`),
   KEY `fk_wfs_esc_role` (`escalation_role_id`),
   KEY `fk_wfs_subwf` (`sub_workflow_id`),
   KEY `ix_workflow_steps_company` (`company_id`),
-  KEY `fk_wfs_assignee` (`assignee_user_id`),
   CONSTRAINT `fk_wfs_assignee` FOREIGN KEY (`assignee_user_id`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_wfs_esc_role` FOREIGN KEY (`escalation_role_id`) REFERENCES `roles` (`id`),
   CONSTRAINT `fk_wfs_role` FOREIGN KEY (`role_id`) REFERENCES `roles` (`id`),
   CONSTRAINT `fk_wfs_subwf` FOREIGN KEY (`sub_workflow_id`) REFERENCES `workflows` (`id`),
   CONSTRAINT `fk_wfs_workflow` FOREIGN KEY (`workflow_id`) REFERENCES `workflows` (`id`) ON DELETE CASCADE
-) ENGINE=InnoDB AUTO_INCREMENT=8 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `workflow_steps` WRITE;
 /*!40000 ALTER TABLE `workflow_steps` DISABLE KEYS */;
-INSERT INTO `workflow_steps` VALUES (1,1,1,'Registry check',1,NULL,1,NULL,NULL,1,0),(2,1,2,'Manager authorisation',2,NULL,2,NULL,NULL,1,0),(4,3,1,'Finance sign-off',3,NULL,2,NULL,NULL,1,0),(5,4,1,'Manager review',2,NULL,2,NULL,NULL,1,0),(6,4,2,'Finance verification',1,NULL,2,NULL,3,1,0),(7,5,1,'Review',2,NULL,2,NULL,NULL,1,0);
 /*!40000 ALTER TABLE `workflow_steps` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `workflows`;
@@ -1119,36 +1230,35 @@ DROP TABLE IF EXISTS `workflows`;
 /*!40101 SET character_set_client = utf8 */;
 CREATE TABLE `workflows` (
   `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
   `name` varchar(150) NOT NULL,
   `trigger_doc_type_id` int(10) unsigned DEFAULT NULL,
   `trigger_folder_id` int(10) unsigned DEFAULT NULL,
   `is_active` tinyint(1) NOT NULL DEFAULT 1,
-  `created_by` int(10) unsigned NOT NULL,
-  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
-  `company_id` int(10) unsigned NOT NULL,
   `schedule_enabled` tinyint(1) NOT NULL DEFAULT 0,
   `schedule_target_document_id` int(10) unsigned DEFAULT NULL,
   `schedule_start_at` datetime DEFAULT NULL,
   `schedule_recurrence` enum('once','daily','weekly','monthly','yearly') DEFAULT NULL,
   `schedule_end_at` datetime DEFAULT NULL,
   `schedule_next_run_at` datetime DEFAULT NULL,
+  `created_by` int(10) unsigned NOT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
   KEY `fk_wf_doctype` (`trigger_doc_type_id`),
   KEY `fk_wf_folder` (`trigger_folder_id`),
-  KEY `fk_wf_creator` (`created_by`),
-  KEY `ix_workflows_company` (`company_id`),
   KEY `fk_wf_schedule_doc` (`schedule_target_document_id`),
+  KEY `fk_wf_creator` (`created_by`),
   KEY `ix_wf_schedule_due` (`schedule_enabled`,`schedule_next_run_at`),
+  KEY `ix_workflows_company` (`company_id`),
   CONSTRAINT `fk_wf_creator` FOREIGN KEY (`created_by`) REFERENCES `users` (`id`),
   CONSTRAINT `fk_wf_doctype` FOREIGN KEY (`trigger_doc_type_id`) REFERENCES `document_types` (`id`),
   CONSTRAINT `fk_wf_folder` FOREIGN KEY (`trigger_folder_id`) REFERENCES `folders` (`id`),
   CONSTRAINT `fk_wf_schedule_doc` FOREIGN KEY (`schedule_target_document_id`) REFERENCES `documents` (`id`) ON DELETE SET NULL
-) ENGINE=InnoDB AUTO_INCREMENT=6 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
 LOCK TABLES `workflows` WRITE;
 /*!40000 ALTER TABLE `workflows` DISABLE KEYS */;
-INSERT INTO `workflows` VALUES (1,'Retirement claim assessment',NULL,NULL,1,10,'2026-08-16 01:53:18',1,0,NULL,NULL,NULL,NULL,NULL),(3,'Finance Sign-off',NULL,NULL,1,10,'2026-08-17 10:58:38',1,0,NULL,NULL,NULL,NULL,NULL),(4,'Claim Approval',4,NULL,1,10,'2026-08-17 11:01:34',1,0,NULL,NULL,NULL,NULL,NULL),(5,'Smoke Test Workflow',NULL,NULL,1,10,'2026-08-20 19:19:51',1,0,NULL,NULL,NULL,NULL,NULL);
 /*!40000 ALTER TABLE `workflows` ENABLE KEYS */;
 UNLOCK TABLES;
 /*!40103 SET TIME_ZONE=@OLD_TIME_ZONE */;

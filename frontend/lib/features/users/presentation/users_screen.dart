@@ -6,10 +6,15 @@ import '../../../core/api/api_providers.dart';
 import '../../../core/models/group_row.dart';
 import '../../../core/models/role_row.dart';
 import '../../../core/models/user_row.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/result_dialog.dart';
+import '../../../core/widgets/stat_grid.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../departments/providers/departments_providers.dart';
 import '../providers/users_providers.dart';
@@ -28,9 +33,9 @@ class UsersScreen extends StatelessWidget {
     // bottom overflow: neither list is scrollable on its own, and this
     // screen must work across web, desktop, and narrow/tablet windows),
     // the whole page scrolls as one column instead.
-    return const Padding(
-      padding: EdgeInsets.all(18),
-      child: SingleChildScrollView(
+    return Padding(
+      padding: context.ui.pagePadding,
+      child: const SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -216,8 +221,10 @@ class _UsersSection extends ConsumerWidget {
       children: [
         Row(
           children: [
-            Text('Administration / Users & Groups', style: Theme.of(context).textTheme.titleMedium),
+            Text('USERS', style: Theme.of(context).textTheme.labelSmall),
             const Spacer(),
+            const CollectionViewToggle(page: 'users'),
+            const SizedBox(width: 8),
             ElevatedButton.icon(
               onPressed: () => _createUser(context, ref),
               icon: const Icon(Icons.add, size: 16),
@@ -285,8 +292,46 @@ class _UsersSection extends ConsumerWidget {
           ),
           data: (users) {
             if (users.isEmpty) return const EmptyState(message: 'No users found.');
-            return Container(
-              decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+            if (ref.watch(collectionViewProvider('users')) == CollectionView.grid) {
+              final depts = departmentsAsync.valueOrNull ?? const [];
+              return EntityGrid(
+                shrinkWrap: true,
+                tileHeight: 168,
+                children: [
+                  for (final u in users)
+                    EntityCard(
+                      leading: CircleAvatar(
+                        radius: 16,
+                        backgroundColor: tokens.acc.withValues(alpha: 0.15),
+                        child: Text(u.fullName.isEmpty ? '?' : u.fullName[0].toUpperCase(), style: TextStyle(color: tokens.accD, fontWeight: FontWeight.w700)),
+                      ),
+                      title: u.fullName,
+                      subtitle: u.email,
+                      accent: !u.isActive || u.isLocked ? tokens.bad : tokens.ok,
+                      badges: [
+                        TagChip(u.roleName, color: tokens.accD, icon: Icons.badge_outlined),
+                        if (!u.isActive) TagChip('Deactivated', color: tokens.bad) else if (u.isLocked) TagChip('Locked', color: tokens.bad),
+                        if (u.mfaEnabled) TagChip('MFA', color: tokens.ok, icon: Icons.verified_user_outlined),
+                      ],
+                      facts: [('Department', depts.where((d) => d.id == u.departmentId).firstOrNull?.name ?? 'Unassigned')],
+                      actions: [
+                        IconButton(
+                          tooltip: 'Records owned',
+                          icon: const Icon(Icons.folder_open_outlined, size: 18),
+                          onPressed: () => context.go(Uri(path: RoutePaths.repository, queryParameters: {'ownerId': '${u.id}', 'label': 'Owner: ${u.fullName}'}).toString()),
+                        ),
+                        IconButton(
+                          tooltip: u.isLocked ? 'Unlock account' : 'Lock account',
+                          icon: Icon(u.isLocked ? Icons.lock_open : Icons.lock_outline, size: 18),
+                          onPressed: () => _toggleLock(context, ref, u),
+                        ),
+                      ],
+                    ),
+                ],
+              );
+            }
+            return Container(clipBehavior: context.ui.cardClip, 
+              decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -440,6 +485,42 @@ class _GroupsSection extends ConsumerWidget {
     }
   }
 
+  Future<void> _createGroup(BuildContext context, WidgetRef ref) async {
+    final name = await ConfirmDialog.show(context, title: 'New group', fieldLabel: 'Group name', okLabel: 'Create');
+    if (name == null || name.trim().isEmpty) return;
+    try {
+      final client = ref.read(apiClientProvider);
+      client.unwrap(await client.post('/api/users/groups', data: {'name': name.trim()}), (_) => null);
+      ref.invalidate(groupsListProvider);
+    } on ApiException catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _deleteGroup(BuildContext context, WidgetRef ref, GroupRow g) async {
+    final ok = await ConfirmDialog.show(context, title: 'Delete group "${g.name}"?', body: 'Access granted to this group is removed with it.', okLabel: 'Delete', danger: true);
+    if (ok == null) return;
+    try {
+      final client = ref.read(apiClientProvider);
+      client.unwrap(await client.delete('/api/users/groups/${g.id}'), (_) => null);
+      ref.invalidate(groupsListProvider);
+    } on ApiException catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
+  Future<void> _removeMember(BuildContext context, WidgetRef ref, GroupRow g, int userId, String name) async {
+    final ok = await ConfirmDialog.show(context, title: 'Remove $name from ${g.name}?', okLabel: 'Remove', danger: true);
+    if (ok == null) return;
+    try {
+      final client = ref.read(apiClientProvider);
+      client.unwrap(await client.delete('/api/users/groups/${g.id}/members/$userId'), (_) => null);
+      ref.invalidate(groupsListProvider);
+    } on ApiException catch (e) {
+      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
@@ -448,19 +529,47 @@ class _GroupsSection extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('GROUPS', style: Theme.of(context).textTheme.labelSmall),
+        Row(
+          children: [
+            Text('GROUPS', style: Theme.of(context).textTheme.labelSmall),
+            const Spacer(),
+            const CollectionViewToggle(page: 'groups'),
+            const SizedBox(width: 8),
+            ElevatedButton.icon(onPressed: () => _createGroup(context, ref), icon: const Icon(Icons.add, size: 16), label: const Text('New group')),
+          ],
+        ),
         const SizedBox(height: 8),
         groupsAsync.when(
           loading: () => const Padding(padding: EdgeInsets.all(12), child: LinearProgressIndicator()),
           error: (e, _) => Text(e is ApiException ? e.message : '$e', style: TextStyle(color: tokens.bad)),
           data: (groups) {
             if (groups.isEmpty) return const EmptyState(message: 'No groups defined.');
+            if (ref.watch(collectionViewProvider('groups')) == CollectionView.grid) {
+              return EntityGrid(
+                shrinkWrap: true,
+                tileHeight: 150,
+                children: [
+                  for (final g in groups)
+                    EntityCard(
+                      leading: Icon(Icons.groups_outlined, color: tokens.acc2),
+                      title: g.name,
+                      subtitle: g.description ?? '${g.members.length} member${g.members.length == 1 ? '' : 's'}',
+                      accent: tokens.acc2,
+                      badges: [for (final m in g.members.take(6)) TagChip(m.fullName), if (g.members.length > 6) TagChip('+${g.members.length - 6}')],
+                      actions: [
+                        IconButton(tooltip: 'Add member', icon: const Icon(Icons.person_add_alt, size: 18), onPressed: () => _addMember(context, ref, g)),
+                        IconButton(tooltip: 'Delete group', icon: Icon(Icons.delete_outline, size: 18, color: tokens.bad), onPressed: () => _deleteGroup(context, ref, g)),
+                      ],
+                    ),
+                ],
+              );
+            }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 for (final g in groups) ...[
-                  Container(
-                    decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+                  Container(clipBehavior: context.ui.cardClip, 
+                    decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
                     padding: const EdgeInsets.all(12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -477,6 +586,7 @@ class _GroupsSection extends ConsumerWidget {
                               ),
                             ),
                             OutlinedButton(onPressed: () => _addMember(context, ref, g), child: const Text('Add member')),
+                            IconButton(tooltip: 'Delete group', icon: Icon(Icons.delete_outline, size: 18, color: tokens.bad), onPressed: () => _deleteGroup(context, ref, g)),
                           ],
                         ),
                         const SizedBox(height: 8),
@@ -485,7 +595,12 @@ class _GroupsSection extends ConsumerWidget {
                           runSpacing: 6,
                           children: [
                             if (g.members.isEmpty) Text('No members yet.', style: TextStyle(fontSize: 11.5, color: tokens.ink2)),
-                            for (final m in g.members) StatusChip(m.fullName, tone: StatusTone.info),
+                            for (final m in g.members)
+                              InputChip(
+                                label: Text(m.fullName, style: const TextStyle(fontSize: 11.5)),
+                                visualDensity: VisualDensity.compact,
+                                onDeleted: () => _removeMember(context, ref, g, m.id, m.fullName),
+                              ),
                           ],
                         ),
                       ],
@@ -500,4 +615,20 @@ class _GroupsSection extends ConsumerWidget {
       ],
     );
   }
+}
+
+/// Users list (People & Organisation → Users).
+class UsersTab extends StatelessWidget {
+  const UsersTab({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SingleChildScrollView(child: _UsersSection());
+}
+
+/// Groups (People & Organisation → Groups).
+class GroupsTab extends StatelessWidget {
+  const GroupsTab({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SingleChildScrollView(child: _GroupsSection());
 }

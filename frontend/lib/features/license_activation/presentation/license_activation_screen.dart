@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/branding/branding_provider.dart';
 import '../../../core/license/license_gate_provider.dart';
+import '../../../core/license/license_widgets.dart';
 import '../../../core/models/company_branding.dart';
 import '../../../core/theme/pspf_tokens.dart';
 import '../../../core/widgets/company_logo_box.dart';
@@ -24,6 +25,7 @@ class LicenseActivationScreen extends ConsumerStatefulWidget {
 class _LicenseActivationScreenState extends ConsumerState<LicenseActivationScreen> {
   final _keyController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
+  bool _useKey = false;
 
   @override
   void dispose() {
@@ -31,9 +33,19 @@ class _LicenseActivationScreenState extends ConsumerState<LicenseActivationScree
     super.dispose();
   }
 
-  void _submit() {
+  void _submitKey() {
     if (!(_formKey.currentState?.validate() ?? false)) return;
     ref.read(licenseGateControllerProvider.notifier).activate(_keyController.text.trim());
+  }
+
+  Future<void> _installFile() async {
+    try {
+      final content = await pickLicenseFile();
+      if (content == null) return;
+      await ref.read(licenseGateControllerProvider.notifier).installFile(content);
+    } on FormatException catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+    }
   }
 
   @override
@@ -42,6 +54,14 @@ class _LicenseActivationScreenState extends ConsumerState<LicenseActivationScree
     final textTheme = Theme.of(context).textTheme;
     final wide = MediaQuery.sizeOf(context).width >= 720;
     final gateState = ref.watch(licenseGateControllerProvider);
+    final status = gateState.status;
+    final locked = status != null && status.hasLicense && !status.active;
+    final busy = gateState.submitting;
+
+    // Shown for a locked license — why, and what to do.
+    final intro = locked
+        ? 'Reconnect this server to the internet and choose Check again, or install a renewed license file from Docsecure.'
+        : 'Install the license file Docsecure sent your organization (.lic, .json or .txt), or enter its license key.';
 
     return Scaffold(
       backgroundColor: tokens.paper,
@@ -55,7 +75,7 @@ class _LicenseActivationScreenState extends ConsumerState<LicenseActivationScree
               padding: EdgeInsets.symmetric(horizontal: wide ? 34 : 20, vertical: wide ? 42 : 24),
               child: Center(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 380),
+                  constraints: const BoxConstraints(maxWidth: 400),
                   child: SingleChildScrollView(
                     child: Form(
                       key: _formKey,
@@ -63,47 +83,72 @@ class _LicenseActivationScreenState extends ConsumerState<LicenseActivationScree
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Text('Activate this deployment', style: textTheme.headlineSmall),
+                          Text(licenseStatusTitle(status?.status), style: textTheme.headlineSmall),
                           const SizedBox(height: 4),
-                          Text(
-                            'This installation doesn\'t have an active license yet. Enter the license key '
-                            'Docsecure emailed your organization to activate it.',
-                            style: textTheme.bodyMedium?.copyWith(color: tokens.ink2),
-                          ),
+                          Text(intro, style: textTheme.bodyMedium?.copyWith(color: tokens.ink2)),
                           const SizedBox(height: 16),
-                          if (gateState.error != null) ...[
+                          if (locked) ...[
+                            LicenseStatusCallout(status),
+                            const SizedBox(height: 10),
+                            LicenseDetails(status, compact: true),
+                            const SizedBox(height: 14),
+                          ],
+                          if (gateState.error != null && gateState.error != status?.message) ...[
                             ErrorBanner(gateState.error!),
                             const SizedBox(height: 14),
                           ],
-                          Text('LICENSE KEY', style: textTheme.labelMedium),
-                          const SizedBox(height: 4),
-                          TextFormField(
-                            controller: _keyController,
-                            enabled: !gateState.submitting,
-                            autofocus: true,
-                            decoration: const InputDecoration(hintText: 'e.g. 8204d187-9133-4bff-bda1-268f77b1d88c'),
-                            validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your license key.' : null,
-                            onFieldSubmitted: (_) => _submit(),
-                          ),
-                          const SizedBox(height: 20),
+                          if (locked) ...[
+                            SizedBox(
+                              width: double.infinity,
+                              child: ElevatedButton.icon(
+                                onPressed: busy ? null : () => ref.read(licenseGateControllerProvider.notifier).checkNow(),
+                                icon: busy ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.sync, size: 18),
+                                label: const Text('CHECK AGAIN'),
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                          ],
                           SizedBox(
                             width: double.infinity,
-                            child: ElevatedButton(
-                              onPressed: gateState.submitting ? null : _submit,
-                              child: gateState.submitting
-                                  ? const SizedBox(height: 18, width: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                                  : const Text('ACTIVATE'),
+                            child: (locked ? OutlinedButton.icon : ElevatedButton.icon)(
+                              onPressed: busy ? null : _installFile,
+                              icon: busy && !locked ? const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.upload_file, size: 18),
+                              label: const Text('INSTALL LICENSE FILE'),
                             ),
                           ),
-                          const SizedBox(height: 14),
-                          Center(
-                            child: TextButton(
-                              onPressed: gateState.submitting
-                                  ? null
-                                  : () => ref.read(licenseGateControllerProvider.notifier).recheck(),
-                              child: const Text('Already activated? Check again'),
+                          const SizedBox(height: 6),
+                          Text('Accepts .lic, .json and .txt license files. The signature is verified on this server.', style: textTheme.bodySmall?.copyWith(color: tokens.ink3)),
+                          const SizedBox(height: 18),
+                          if (!_useKey)
+                            TextButton(onPressed: busy ? null : () => setState(() => _useKey = true), child: const Text('Have a license key instead?'))
+                          else ...[
+                            Text('LICENSE KEY', style: textTheme.labelMedium),
+                            const SizedBox(height: 4),
+                            TextFormField(
+                              controller: _keyController,
+                              enabled: !busy,
+                              autofocus: true,
+                              decoration: const InputDecoration(hintText: 'e.g. 8204d187-9133-4bff-bda1-268f77b1d88c'),
+                              validator: (v) => (v == null || v.trim().isEmpty) ? 'Enter your license key.' : null,
+                              onFieldSubmitted: (_) => _submitKey(),
                             ),
-                          ),
+                            const SizedBox(height: 6),
+                            Text('The server downloads the signed license for this key — it needs internet access.', style: textTheme.bodySmall?.copyWith(color: tokens.ink3)),
+                            const SizedBox(height: 10),
+                            SizedBox(
+                              width: double.infinity,
+                              child: OutlinedButton(onPressed: busy ? null : _submitKey, child: const Text('ACTIVATE WITH KEY')),
+                            ),
+                          ],
+                          if (!locked) ...[
+                            const SizedBox(height: 8),
+                            Center(
+                              child: TextButton(
+                                onPressed: busy ? null : () => ref.read(licenseGateControllerProvider.notifier).recheck(),
+                                child: const Text('Already activated? Check again'),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -148,7 +193,7 @@ class _HeroPanel extends ConsumerWidget {
           ),
           const Spacer(),
           Text(
-            'This deployment checks in with Docsecure\'s licensing platform to confirm it\'s authorized to run.',
+            'The license is verified on this server and checked in with Docsecure from time to time. The EDMS keeps working offline between check-ins.',
             style: textTheme.bodySmall?.copyWith(color: tokens.ink3),
           ),
         ],

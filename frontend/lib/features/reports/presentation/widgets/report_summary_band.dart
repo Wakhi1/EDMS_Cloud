@@ -6,6 +6,7 @@ import 'package:phosphor_flutter/phosphor_flutter.dart';
 import '../../../../core/api/api_exception.dart';
 import '../../../../core/models/reports_summary.dart';
 import '../../../../core/theme/pspf_tokens.dart';
+import '../../../../core/theme/ui_config.dart';
 import '../../../../core/utils/format_bytes.dart';
 import '../../providers/reports_providers.dart';
 
@@ -75,12 +76,12 @@ class ReportSummaryBand extends ConsumerWidget {
     final summary = async.valueOrNull;
 
     if (summary == null) {
-      return Container(
+      return Container(clipBehavior: context.ui.cardClip, 
         height: 96,
         alignment: Alignment.center,
-        decoration: BoxDecoration(
+        decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
           color: tokens.surf,
-          border: Border.all(color: tokens.line),
+          border: context.ui.cardBorder(tokens.line),
         ),
         child: async.hasError
             ? Text(async.error is ApiException ? (async.error as ApiException).message : '${async.error}', style: TextStyle(color: tokens.ink2))
@@ -111,10 +112,10 @@ class ReportSummaryBand extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          decoration: BoxDecoration(
+        Container(clipBehavior: context.ui.cardClip, 
+          decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
             color: tokens.surf,
-            border: Border.all(color: tokens.line),
+            border: context.ui.cardBorder(tokens.line),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -268,9 +269,9 @@ class _FindingsPanel extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
-      decoration: BoxDecoration(
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
         color: tokens.surf,
-        border: Border.all(color: tokens.line),
+        border: context.ui.cardBorder(tokens.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

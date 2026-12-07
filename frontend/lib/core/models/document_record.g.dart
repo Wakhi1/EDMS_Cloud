@@ -31,6 +31,16 @@ _DocumentRecord _$DocumentRecordFromJson(Map<String, dynamic> json) =>
           ? false
           : _boolFromDynamic(json['page_count_estimated']),
       storageProvider: json['storage_provider'] as String?,
+      retentionClassId: _intFromDynamic(json['retention_class_id']),
+      retentionClassName: json['retention_class_name'] as String?,
+      retentionDueAt: json['retention_due_at'] as String?,
+      departmentId: _intFromDynamic(json['department_id']),
+      ownerId: _intFromDynamic(json['owner_id']),
+      clientId: _intFromDynamic(json['client_id']),
+      clientName: json['client_name'] as String?,
+      capabilities: (json['capabilities'] as List<dynamic>?)
+          ?.map((e) => e as String)
+          .toList(),
     );
 
 Map<String, dynamic> _$DocumentRecordToJson(_DocumentRecord instance) =>
@@ -56,4 +66,12 @@ Map<String, dynamic> _$DocumentRecordToJson(_DocumentRecord instance) =>
       'page_count': instance.pageCount,
       'page_count_estimated': instance.pageCountEstimated,
       'storage_provider': instance.storageProvider,
+      'retention_class_id': instance.retentionClassId,
+      'retention_class_name': instance.retentionClassName,
+      'retention_due_at': instance.retentionDueAt,
+      'department_id': instance.departmentId,
+      'owner_id': instance.ownerId,
+      'client_id': instance.clientId,
+      'client_name': instance.clientName,
+      'capabilities': instance.capabilities,
     };

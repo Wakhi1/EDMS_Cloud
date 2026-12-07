@@ -15,7 +15,7 @@ T _$identity<T>(T value) => value;
 /// @nodoc
 mixin _$PermissionMatrixCell {
 
-@JsonKey(name: 'role_id') int get roleId; String get module;@JsonKey(name: 'can_view', fromJson: _boolFromInt) bool get canView;@JsonKey(name: 'can_edit', fromJson: _boolFromInt) bool get canEdit;@JsonKey(name: 'role_name') String? get roleName;
+@JsonKey(name: 'role_id') int get roleId; String get module;@JsonKey(name: 'can_view', fromJson: _boolFromInt) bool get canView;@JsonKey(name: 'can_edit', fromJson: _boolFromInt) bool get canEdit;@JsonKey(name: 'can_create', fromJson: _boolFromInt) bool get canCreate;@JsonKey(name: 'can_delete', fromJson: _boolFromInt) bool get canDelete;@JsonKey(name: 'can_export', fromJson: _boolFromInt) bool get canExport;@JsonKey(name: 'can_configure', fromJson: _boolFromInt) bool get canConfigure;@JsonKey(name: 'role_name') String? get roleName;
 /// Create a copy of PermissionMatrixCell
 /// with the given fields replaced by the non-null parameter values.
 @JsonKey(includeFromJson: false, includeToJson: false)
@@ -28,16 +28,16 @@ $PermissionMatrixCellCopyWith<PermissionMatrixCell> get copyWith => _$Permission
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is PermissionMatrixCell&&(identical(other.roleId, roleId) || other.roleId == roleId)&&(identical(other.module, module) || other.module == module)&&(identical(other.canView, canView) || other.canView == canView)&&(identical(other.canEdit, canEdit) || other.canEdit == canEdit)&&(identical(other.roleName, roleName) || other.roleName == roleName));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is PermissionMatrixCell&&(identical(other.roleId, roleId) || other.roleId == roleId)&&(identical(other.module, module) || other.module == module)&&(identical(other.canView, canView) || other.canView == canView)&&(identical(other.canEdit, canEdit) || other.canEdit == canEdit)&&(identical(other.canCreate, canCreate) || other.canCreate == canCreate)&&(identical(other.canDelete, canDelete) || other.canDelete == canDelete)&&(identical(other.canExport, canExport) || other.canExport == canExport)&&(identical(other.canConfigure, canConfigure) || other.canConfigure == canConfigure)&&(identical(other.roleName, roleName) || other.roleName == roleName));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,roleId,module,canView,canEdit,roleName);
+int get hashCode => Object.hash(runtimeType,roleId,module,canView,canEdit,canCreate,canDelete,canExport,canConfigure,roleName);
 
 @override
 String toString() {
-  return 'PermissionMatrixCell(roleId: $roleId, module: $module, canView: $canView, canEdit: $canEdit, roleName: $roleName)';
+  return 'PermissionMatrixCell(roleId: $roleId, module: $module, canView: $canView, canEdit: $canEdit, canCreate: $canCreate, canDelete: $canDelete, canExport: $canExport, canConfigure: $canConfigure, roleName: $roleName)';
 }
 
 
@@ -48,7 +48,7 @@ abstract mixin class $PermissionMatrixCellCopyWith<$Res>  {
   factory $PermissionMatrixCellCopyWith(PermissionMatrixCell value, $Res Function(PermissionMatrixCell) _then) = _$PermissionMatrixCellCopyWithImpl;
 @useResult
 $Res call({
-@JsonKey(name: 'role_id') int roleId, String module,@JsonKey(name: 'can_view', fromJson: _boolFromInt) bool canView,@JsonKey(name: 'can_edit', fromJson: _boolFromInt) bool canEdit,@JsonKey(name: 'role_name') String? roleName
+@JsonKey(name: 'role_id') int roleId, String module,@JsonKey(name: 'can_view', fromJson: _boolFromInt) bool canView,@JsonKey(name: 'can_edit', fromJson: _boolFromInt) bool canEdit,@JsonKey(name: 'can_create', fromJson: _boolFromInt) bool canCreate,@JsonKey(name: 'can_delete', fromJson: _boolFromInt) bool canDelete,@JsonKey(name: 'can_export', fromJson: _boolFromInt) bool canExport,@JsonKey(name: 'can_configure', fromJson: _boolFromInt) bool canConfigure,@JsonKey(name: 'role_name') String? roleName
 });
 
 
@@ -65,12 +65,16 @@ class _$PermissionMatrixCellCopyWithImpl<$Res>
 
 /// Create a copy of PermissionMatrixCell
 /// with the given fields replaced by the non-null parameter values.
-@pragma('vm:prefer-inline') @override $Res call({Object? roleId = null,Object? module = null,Object? canView = null,Object? canEdit = null,Object? roleName = freezed,}) {
+@pragma('vm:prefer-inline') @override $Res call({Object? roleId = null,Object? module = null,Object? canView = null,Object? canEdit = null,Object? canCreate = null,Object? canDelete = null,Object? canExport = null,Object? canConfigure = null,Object? roleName = freezed,}) {
   return _then(_self.copyWith(
 roleId: null == roleId ? _self.roleId : roleId // ignore: cast_nullable_to_non_nullable
 as int,module: null == module ? _self.module : module // ignore: cast_nullable_to_non_nullable
 as String,canView: null == canView ? _self.canView : canView // ignore: cast_nullable_to_non_nullable
 as bool,canEdit: null == canEdit ? _self.canEdit : canEdit // ignore: cast_nullable_to_non_nullable
+as bool,canCreate: null == canCreate ? _self.canCreate : canCreate // ignore: cast_nullable_to_non_nullable
+as bool,canDelete: null == canDelete ? _self.canDelete : canDelete // ignore: cast_nullable_to_non_nullable
+as bool,canExport: null == canExport ? _self.canExport : canExport // ignore: cast_nullable_to_non_nullable
+as bool,canConfigure: null == canConfigure ? _self.canConfigure : canConfigure // ignore: cast_nullable_to_non_nullable
 as bool,roleName: freezed == roleName ? _self.roleName : roleName // ignore: cast_nullable_to_non_nullable
 as String?,
   ));
@@ -157,10 +161,10 @@ return $default(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@JsonKey(name: 'role_id')  int roleId,  String module, @JsonKey(name: 'can_view', fromJson: _boolFromInt)  bool canView, @JsonKey(name: 'can_edit', fromJson: _boolFromInt)  bool canEdit, @JsonKey(name: 'role_name')  String? roleName)?  $default,{required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>(TResult Function(@JsonKey(name: 'role_id')  int roleId,  String module, @JsonKey(name: 'can_view', fromJson: _boolFromInt)  bool canView, @JsonKey(name: 'can_edit', fromJson: _boolFromInt)  bool canEdit, @JsonKey(name: 'can_create', fromJson: _boolFromInt)  bool canCreate, @JsonKey(name: 'can_delete', fromJson: _boolFromInt)  bool canDelete, @JsonKey(name: 'can_export', fromJson: _boolFromInt)  bool canExport, @JsonKey(name: 'can_configure', fromJson: _boolFromInt)  bool canConfigure, @JsonKey(name: 'role_name')  String? roleName)?  $default,{required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case _PermissionMatrixCell() when $default != null:
-return $default(_that.roleId,_that.module,_that.canView,_that.canEdit,_that.roleName);case _:
+return $default(_that.roleId,_that.module,_that.canView,_that.canEdit,_that.canCreate,_that.canDelete,_that.canExport,_that.canConfigure,_that.roleName);case _:
   return orElse();
 
 }
@@ -178,10 +182,10 @@ return $default(_that.roleId,_that.module,_that.canView,_that.canEdit,_that.role
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@JsonKey(name: 'role_id')  int roleId,  String module, @JsonKey(name: 'can_view', fromJson: _boolFromInt)  bool canView, @JsonKey(name: 'can_edit', fromJson: _boolFromInt)  bool canEdit, @JsonKey(name: 'role_name')  String? roleName)  $default,) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>(TResult Function(@JsonKey(name: 'role_id')  int roleId,  String module, @JsonKey(name: 'can_view', fromJson: _boolFromInt)  bool canView, @JsonKey(name: 'can_edit', fromJson: _boolFromInt)  bool canEdit, @JsonKey(name: 'can_create', fromJson: _boolFromInt)  bool canCreate, @JsonKey(name: 'can_delete', fromJson: _boolFromInt)  bool canDelete, @JsonKey(name: 'can_export', fromJson: _boolFromInt)  bool canExport, @JsonKey(name: 'can_configure', fromJson: _boolFromInt)  bool canConfigure, @JsonKey(name: 'role_name')  String? roleName)  $default,) {final _that = this;
 switch (_that) {
 case _PermissionMatrixCell():
-return $default(_that.roleId,_that.module,_that.canView,_that.canEdit,_that.roleName);case _:
+return $default(_that.roleId,_that.module,_that.canView,_that.canEdit,_that.canCreate,_that.canDelete,_that.canExport,_that.canConfigure,_that.roleName);case _:
   throw StateError('Unexpected subclass');
 
 }
@@ -198,10 +202,10 @@ return $default(_that.roleId,_that.module,_that.canView,_that.canEdit,_that.role
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@JsonKey(name: 'role_id')  int roleId,  String module, @JsonKey(name: 'can_view', fromJson: _boolFromInt)  bool canView, @JsonKey(name: 'can_edit', fromJson: _boolFromInt)  bool canEdit, @JsonKey(name: 'role_name')  String? roleName)?  $default,) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>(TResult? Function(@JsonKey(name: 'role_id')  int roleId,  String module, @JsonKey(name: 'can_view', fromJson: _boolFromInt)  bool canView, @JsonKey(name: 'can_edit', fromJson: _boolFromInt)  bool canEdit, @JsonKey(name: 'can_create', fromJson: _boolFromInt)  bool canCreate, @JsonKey(name: 'can_delete', fromJson: _boolFromInt)  bool canDelete, @JsonKey(name: 'can_export', fromJson: _boolFromInt)  bool canExport, @JsonKey(name: 'can_configure', fromJson: _boolFromInt)  bool canConfigure, @JsonKey(name: 'role_name')  String? roleName)?  $default,) {final _that = this;
 switch (_that) {
 case _PermissionMatrixCell() when $default != null:
-return $default(_that.roleId,_that.module,_that.canView,_that.canEdit,_that.roleName);case _:
+return $default(_that.roleId,_that.module,_that.canView,_that.canEdit,_that.canCreate,_that.canDelete,_that.canExport,_that.canConfigure,_that.roleName);case _:
   return null;
 
 }
@@ -213,13 +217,17 @@ return $default(_that.roleId,_that.module,_that.canView,_that.canEdit,_that.role
 @JsonSerializable()
 
 class _PermissionMatrixCell implements PermissionMatrixCell {
-  const _PermissionMatrixCell({@JsonKey(name: 'role_id') required this.roleId, required this.module, @JsonKey(name: 'can_view', fromJson: _boolFromInt) required this.canView, @JsonKey(name: 'can_edit', fromJson: _boolFromInt) required this.canEdit, @JsonKey(name: 'role_name') this.roleName});
+  const _PermissionMatrixCell({@JsonKey(name: 'role_id') required this.roleId, required this.module, @JsonKey(name: 'can_view', fromJson: _boolFromInt) required this.canView, @JsonKey(name: 'can_edit', fromJson: _boolFromInt) required this.canEdit, @JsonKey(name: 'can_create', fromJson: _boolFromInt) this.canCreate = false, @JsonKey(name: 'can_delete', fromJson: _boolFromInt) this.canDelete = false, @JsonKey(name: 'can_export', fromJson: _boolFromInt) this.canExport = false, @JsonKey(name: 'can_configure', fromJson: _boolFromInt) this.canConfigure = false, @JsonKey(name: 'role_name') this.roleName});
   factory _PermissionMatrixCell.fromJson(Map<String, dynamic> json) => _$PermissionMatrixCellFromJson(json);
 
 @override@JsonKey(name: 'role_id') final  int roleId;
 @override final  String module;
 @override@JsonKey(name: 'can_view', fromJson: _boolFromInt) final  bool canView;
 @override@JsonKey(name: 'can_edit', fromJson: _boolFromInt) final  bool canEdit;
+@override@JsonKey(name: 'can_create', fromJson: _boolFromInt) final  bool canCreate;
+@override@JsonKey(name: 'can_delete', fromJson: _boolFromInt) final  bool canDelete;
+@override@JsonKey(name: 'can_export', fromJson: _boolFromInt) final  bool canExport;
+@override@JsonKey(name: 'can_configure', fromJson: _boolFromInt) final  bool canConfigure;
 @override@JsonKey(name: 'role_name') final  String? roleName;
 
 /// Create a copy of PermissionMatrixCell
@@ -235,16 +243,16 @@ Map<String, dynamic> toJson() {
 
 @override
 bool operator ==(Object other) {
-  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PermissionMatrixCell&&(identical(other.roleId, roleId) || other.roleId == roleId)&&(identical(other.module, module) || other.module == module)&&(identical(other.canView, canView) || other.canView == canView)&&(identical(other.canEdit, canEdit) || other.canEdit == canEdit)&&(identical(other.roleName, roleName) || other.roleName == roleName));
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is _PermissionMatrixCell&&(identical(other.roleId, roleId) || other.roleId == roleId)&&(identical(other.module, module) || other.module == module)&&(identical(other.canView, canView) || other.canView == canView)&&(identical(other.canEdit, canEdit) || other.canEdit == canEdit)&&(identical(other.canCreate, canCreate) || other.canCreate == canCreate)&&(identical(other.canDelete, canDelete) || other.canDelete == canDelete)&&(identical(other.canExport, canExport) || other.canExport == canExport)&&(identical(other.canConfigure, canConfigure) || other.canConfigure == canConfigure)&&(identical(other.roleName, roleName) || other.roleName == roleName));
 }
 
 @JsonKey(includeFromJson: false, includeToJson: false)
 @override
-int get hashCode => Object.hash(runtimeType,roleId,module,canView,canEdit,roleName);
+int get hashCode => Object.hash(runtimeType,roleId,module,canView,canEdit,canCreate,canDelete,canExport,canConfigure,roleName);
 
 @override
 String toString() {
-  return 'PermissionMatrixCell(roleId: $roleId, module: $module, canView: $canView, canEdit: $canEdit, roleName: $roleName)';
+  return 'PermissionMatrixCell(roleId: $roleId, module: $module, canView: $canView, canEdit: $canEdit, canCreate: $canCreate, canDelete: $canDelete, canExport: $canExport, canConfigure: $canConfigure, roleName: $roleName)';
 }
 
 
@@ -255,7 +263,7 @@ abstract mixin class _$PermissionMatrixCellCopyWith<$Res> implements $Permission
   factory _$PermissionMatrixCellCopyWith(_PermissionMatrixCell value, $Res Function(_PermissionMatrixCell) _then) = __$PermissionMatrixCellCopyWithImpl;
 @override @useResult
 $Res call({
-@JsonKey(name: 'role_id') int roleId, String module,@JsonKey(name: 'can_view', fromJson: _boolFromInt) bool canView,@JsonKey(name: 'can_edit', fromJson: _boolFromInt) bool canEdit,@JsonKey(name: 'role_name') String? roleName
+@JsonKey(name: 'role_id') int roleId, String module,@JsonKey(name: 'can_view', fromJson: _boolFromInt) bool canView,@JsonKey(name: 'can_edit', fromJson: _boolFromInt) bool canEdit,@JsonKey(name: 'can_create', fromJson: _boolFromInt) bool canCreate,@JsonKey(name: 'can_delete', fromJson: _boolFromInt) bool canDelete,@JsonKey(name: 'can_export', fromJson: _boolFromInt) bool canExport,@JsonKey(name: 'can_configure', fromJson: _boolFromInt) bool canConfigure,@JsonKey(name: 'role_name') String? roleName
 });
 
 
@@ -272,12 +280,16 @@ class __$PermissionMatrixCellCopyWithImpl<$Res>
 
 /// Create a copy of PermissionMatrixCell
 /// with the given fields replaced by the non-null parameter values.
-@override @pragma('vm:prefer-inline') $Res call({Object? roleId = null,Object? module = null,Object? canView = null,Object? canEdit = null,Object? roleName = freezed,}) {
+@override @pragma('vm:prefer-inline') $Res call({Object? roleId = null,Object? module = null,Object? canView = null,Object? canEdit = null,Object? canCreate = null,Object? canDelete = null,Object? canExport = null,Object? canConfigure = null,Object? roleName = freezed,}) {
   return _then(_PermissionMatrixCell(
 roleId: null == roleId ? _self.roleId : roleId // ignore: cast_nullable_to_non_nullable
 as int,module: null == module ? _self.module : module // ignore: cast_nullable_to_non_nullable
 as String,canView: null == canView ? _self.canView : canView // ignore: cast_nullable_to_non_nullable
 as bool,canEdit: null == canEdit ? _self.canEdit : canEdit // ignore: cast_nullable_to_non_nullable
+as bool,canCreate: null == canCreate ? _self.canCreate : canCreate // ignore: cast_nullable_to_non_nullable
+as bool,canDelete: null == canDelete ? _self.canDelete : canDelete // ignore: cast_nullable_to_non_nullable
+as bool,canExport: null == canExport ? _self.canExport : canExport // ignore: cast_nullable_to_non_nullable
+as bool,canConfigure: null == canConfigure ? _self.canConfigure : canConfigure // ignore: cast_nullable_to_non_nullable
 as bool,roleName: freezed == roleName ? _self.roleName : roleName // ignore: cast_nullable_to_non_nullable
 as String?,
   ));

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
 import '../theme/pspf_tokens.dart';
+import '../theme/ui_config.dart';
 
 class EmptyState extends StatelessWidget {
   const EmptyState({super.key, required this.message, this.icon, this.action});
@@ -16,13 +17,17 @@ class EmptyState extends StatelessWidget {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(26),
-      decoration: BoxDecoration(border: Border.all(color: tokens.line2, style: BorderStyle.solid)),
+      decoration: BoxDecoration(
+        color: context.ui.isCarbon ? tokens.surf : null,
+        borderRadius: context.ui.cardRadius,
+        border: context.ui.isCarbon ? context.ui.cardBorder(tokens.line) : Border.all(color: tokens.line2),
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon ?? PhosphorIconsDuotone.tray, size: 32, color: tokens.ink3),
           const SizedBox(height: 8),
-          Text(message, textAlign: TextAlign.center, style: TextStyle(color: tokens.ink2, fontStyle: FontStyle.italic)),
+          Text(message, textAlign: TextAlign.center, style: TextStyle(color: tokens.ink2, fontStyle: context.ui.isCarbon ? FontStyle.normal : FontStyle.italic)),
           if (action != null) ...[const SizedBox(height: 12), action!],
         ],
       ),

@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/widgets/stat_grid.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/backup_row.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/result_dialog.dart';
@@ -39,13 +41,13 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
     final backupsAsync = ref.watch(backupsListProvider);
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Text('Administration / Backup & Disaster Recovery', style: Theme.of(context).textTheme.titleMedium),
+              Text('Backup & Disaster Recovery', style: Theme.of(context).textTheme.titleLarge),
               const Spacer(),
               ElevatedButton.icon(
                 onPressed: _running ? null : _runBackup,
@@ -55,6 +57,26 @@ class _BackupScreenState extends ConsumerState<BackupScreen> {
                 label: const Text('Run backup now'),
               ),
             ],
+          ),
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final rows = backupsAsync.valueOrNull;
+              final tokens = context.tokens;
+              final done = rows?.where((b) => b.status == 'completed').toList();
+              final last = done == null || done.isEmpty ? null : done.first;
+              final bytes = done?.fold<int>(0, (s, b) => s + (b.sizeBytes ?? 0));
+              String size(int? b) => b == null ? '…' : b < 1 << 20 ? '${(b / 1024).toStringAsFixed(0)} KB' : b < 1 << 30 ? '${(b / (1 << 20)).toStringAsFixed(1)} MB' : '${(b / (1 << 30)).toStringAsFixed(2)} GB';
+              return StatGrid(
+                items: [
+                  StatItem(Icons.backup_outlined, 'Backups', rows == null ? '…' : '${rows.length}'),
+                  StatItem(Icons.check_circle_outline, 'Completed', done == null ? '…' : '${done.length}', color: tokens.ok),
+                  StatItem(Icons.error_outline, 'Failed', rows == null ? '…' : '${rows.where((b) => b.status == 'failed').length}', color: (rows?.any((b) => b.status == 'failed') ?? false) ? tokens.bad : null),
+                  StatItem(Icons.schedule, 'Last good backup', last == null ? (rows == null ? '…' : 'Never') : last.createdAt.split('T').first, color: last == null ? tokens.warn : null),
+                  StatItem(Icons.sd_storage_outlined, 'Total size', size(bytes)),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 16),
           Expanded(
@@ -177,8 +199,8 @@ class _DisasterRecoveryPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

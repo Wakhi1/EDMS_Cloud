@@ -6,14 +6,14 @@
 
 [Setup]
 AppName=EDMS
-AppVersion=1.2.0
-AppVerName=EDMS 1.1.0
+AppVersion=1.3.1
+AppVerName=EDMS 1.3.1
 ; Keep AppId the same in every version so a new installer upgrades the old install.
 AppId={{6C9E2D4A-8B1F-4E7A-9C35-2F6D0A1B7E48}
 DefaultDirName={autopf}\EDMS
 DefaultGroupName=EDMS
 OutputDir=C:\EDMS\EDMS_Cloud\frontend\Outputs
-OutputBaseFilename=EDMS-Setup-1.2.0
+OutputBaseFilename=EDMS-Setup-1.3.1
 Compression=lzma
 SolidCompression=yes
 ArchitecturesAllowed=x64compatible
@@ -25,7 +25,7 @@ AppPublisher=Docsecure Eswatini
 AppPublisherURL=https://edms.docsecuresd.com
 AppSupportURL=https://edms.docsecuresd.com
 AppUpdatesURL=https://edms.docsecuresd.com
-VersionInfoVersion=1.1.0
+VersionInfoVersion=1.3.1
 VersionInfoCompany=Docsecure Eswatini
 VersionInfoDescription=EDMS - Electronic Document Management System
 VersionInfoCopyright=Copyright (C) 2026 Docsecure Eswatini
@@ -55,7 +55,7 @@ Name: "startupicon"; Description: "Start with &Windows"; GroupDescription: "Addi
 
 [Registry]
 Root: HKLM; Subkey: "Software\Docsecure\EDMS"; ValueType: string; ValueName: "InstallPath"; ValueData: "{app}"; Flags: uninsdeletekey
-Root: HKLM; Subkey: "Software\Docsecure\EDMS"; ValueType: string; ValueName: "Version"; ValueData: "1.1.0"; Flags: uninsdeletekey
+Root: HKLM; Subkey: "Software\Docsecure\EDMS"; ValueType: string; ValueName: "Version"; ValueData: "1.3.1"; Flags: uninsdeletekey
 
 [Run]
 Filename: "{app}\pspf_edms_app.exe"; Description: "Launch EDMS"; Flags: nowait postinstall skipifsilent

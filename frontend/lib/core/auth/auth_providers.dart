@@ -269,6 +269,8 @@ class AuthController extends _$AuthController {
   Future<void> logout() async {
     final repo = ref.read(authRepositoryProvider);
     await repo.logout();
+    // Saved offline copies belong to this user only.
+    await ref.read(apiClientProvider).offlineCache.clearScope();
     state = const AsyncValue.data(LoginState.enteringCredentials());
     resetPerUserUiState(ref);
   }

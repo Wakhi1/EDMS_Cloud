@@ -36,12 +36,27 @@ abstract class DocumentRecord with _$DocumentRecord {
     @JsonKey(name: 'page_count', fromJson: _intFromDynamic) int? pageCount,
     @JsonKey(name: 'page_count_estimated', fromJson: _boolFromDynamic) @Default(false) bool pageCountEstimated,
     @JsonKey(name: 'storage_provider') String? storageProvider,
+    @JsonKey(name: 'retention_class_id', fromJson: _intFromDynamic) int? retentionClassId,
+    @JsonKey(name: 'retention_class_name') String? retentionClassName,
+    @JsonKey(name: 'retention_due_at') String? retentionDueAt,
+    // Entity links: the record shows under its department, owner and client.
+    @JsonKey(name: 'department_id', fromJson: _intFromDynamic) int? departmentId,
+    @JsonKey(name: 'owner_id', fromJson: _intFromDynamic) int? ownerId,
+    @JsonKey(name: 'client_id', fromJson: _intFromDynamic) int? clientId,
+    @JsonKey(name: 'client_name') String? clientName,
+    // What the caller may do with this record (detail endpoint only; null
+    // from the list). See backend acl.service CAPABILITIES.
+    List<String>? capabilities,
   }) = _DocumentRecord;
 
   factory DocumentRecord.fromJson(Map<String, dynamic> json) => _$DocumentRecordFromJson(json);
 }
 
 extension DocumentRecordPages on DocumentRecord {
+  /// True when the server allows [capability] — or when it didn't say
+  /// (list rows, older servers): the server still enforces it on use.
+  bool may(String capability) => capabilities == null || capabilities!.contains(capability);
+
   /// "12", "~3" (estimated from text length, not read from the file) or "—".
   String get pagesLabel => pageCount == null ? '—' : '${pageCountEstimated ? '~' : ''}$pageCount';
 }

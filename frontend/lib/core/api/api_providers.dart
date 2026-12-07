@@ -4,6 +4,7 @@ import '../auth/auth_interceptors.dart';
 import '../auth/module_access_events.dart';
 import '../auth/secure_token_store.dart';
 import '../auth/session_events.dart';
+import '../offline/connectivity.dart';
 import 'api_client.dart';
 import 'resources/access_requests_api.dart';
 import 'resources/api_keys_api.dart';
@@ -68,6 +69,9 @@ final apiClientProvider = Provider<ApiClient>((ref) {
 
   return client;
 });
+
+/// Online/offline state of the API server (drives the offline banner).
+final connectivityProvider = ChangeNotifierProvider<ConnectivityStatus>((ref) => ref.watch(apiClientProvider).connectivity);
 
 final authApiProvider = Provider<AuthApi>((ref) => AuthApi(ref.watch(apiClientProvider)));
 final mfaApiProvider = Provider<MfaApi>((ref) => MfaApi(ref.watch(apiClientProvider)));

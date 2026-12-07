@@ -2,14 +2,18 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/access/access.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/approval_item.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/result_dialog.dart';
+import '../../../core/widgets/stat_grid.dart';
+import '../../comments/comments_panel.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../settings/providers/signature_providers.dart';
 import '../providers/approvals_providers.dart';
@@ -22,11 +26,27 @@ class ApprovalsScreen extends ConsumerWidget {
     final inboxAsync = ref.watch(approvalsInboxProvider);
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Work / Approvals inbox', style: Theme.of(context).textTheme.titleMedium),
+          Text('Approvals', style: Theme.of(context).textTheme.titleLarge),
+          Text('Records waiting for your decision. Discuss a step with the team before deciding — your comments are tagged with the step.', style: TextStyle(fontSize: 12, color: context.tokens.ink2)),
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final items = inboxAsync.valueOrNull;
+              final tokens = context.tokens;
+              return StatGrid(
+                items: [
+                  StatItem(Icons.inbox_outlined, 'Waiting for me', items == null ? '…' : '${items.length}', color: (items?.isNotEmpty ?? false) ? tokens.warn : tokens.ok),
+                  StatItem(Icons.draw_outlined, 'Need signature', items == null ? '…' : '${items.where((i) => i.requiresSignature).length}'),
+                  StatItem(Icons.description_outlined, 'Records', items == null ? '…' : '${items.map((i) => i.documentId).toSet().length}'),
+                  StatItem(Icons.account_tree_outlined, 'Steps', items == null ? '…' : '${items.map((i) => i.stepName).toSet().length}'),
+                ],
+              );
+            },
+          ),
           const SizedBox(height: 14),
           Expanded(
             child: inboxAsync.when(
@@ -146,10 +166,10 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
     // a confirmed-false result actually blocks Approve.
     final hasSignature = ref.watch(mySignatureMetaProvider).valueOrNull?.hasSignature;
 
-    return Container(
+    return Container(clipBehavior: context.ui.cardClip, 
       decoration: BoxDecoration(
         color: tokens.surf,
-        border: Border.all(color: tokens.line),
+        border: context.ui.cardBorder(tokens.line),
         borderRadius: BorderRadius.zero,
       ),
       padding: const EdgeInsets.all(14),
@@ -228,6 +248,14 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
                 onPressed: () => context.go(RoutePaths.viewerFor('${item.documentId}')),
                 child: const Text('Open document'),
               ),
+              if (ref.watch(accessProvider).isEnabled('comments')) ...[
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: () => showCommentsDialog(context, documentId: item.documentId, title: 'Discussion · ${item.recordNo} · ${item.stepName}'),
+                  icon: const Icon(Icons.forum_outlined, size: 15),
+                  label: const Text('Discuss'),
+                ),
+              ],
               if (_busy) ...[
                 const SizedBox(width: 12),
                 const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -318,10 +346,10 @@ class _SignatureApproveDialogState extends ConsumerState<_SignatureApproveDialog
                 style: textTheme.bodySmall?.copyWith(color: tokens.ink2),
               ),
               const SizedBox(height: 8),
-              Container(
+              Container(clipBehavior: context.ui.cardClip, 
                 height: 100,
                 width: 200,
-                decoration: BoxDecoration(border: Border.all(color: tokens.line), color: Colors.grey.shade100),
+                decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: Colors.grey.shade100),
                 alignment: Alignment.center,
                 child: signatureBytes != null
                     ? Image.memory(signatureBytes, fit: BoxFit.contain)

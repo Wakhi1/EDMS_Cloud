@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/pspf_tokens.dart';
+import '../theme/ui_config.dart';
 
 enum StatusTone { ok, warn, bad, info, plain }
 
@@ -45,9 +46,18 @@ class StatusChip extends StatelessWidget {
       StatusTone.info => tokens.info,
       StatusTone.plain => tokens.ink2,
     };
+    final ui = context.ui;
+    // Carbon: a filled, tinted tag; classic: a 1px outline in the tone colour.
+    if (ui.isCarbon) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+        decoration: BoxDecoration(color: color.withValues(alpha: 0.14), borderRadius: ui.chipRadius),
+        child: Text(label, style: TextStyle(fontSize: 12, letterSpacing: 0.32, color: color)),
+      );
+    }
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
-      decoration: BoxDecoration(border: Border.all(color: color)),
+      decoration: BoxDecoration(border: Border.all(color: color), borderRadius: ui.chipRadius),
       child: Text(
         label,
         style: TextStyle(fontSize: 11, color: color),

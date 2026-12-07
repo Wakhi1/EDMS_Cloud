@@ -14,6 +14,41 @@
 // ./storage, ./logs, ./backup-tmp paths resolve here, not in public_html.
 process.chdir(__dirname);
 require("dotenv").config();
+
+// ── Optional multi-core mode ────────────────────────────────────────────
+// API_WORKERS=N (or "auto" = one per CPU core, max 8) forks N API
+// processes that share the port; the OS balances connections across them
+// and a crashed worker is replaced. Unset/1 keeps the single process —
+// required on hosts that manage the process themselves (cPanel/Passenger).
+// Background schedulers run in exactly one worker so jobs never double-run.
+// Note: rate limits are per worker, so the effective limit is N times the
+// configured one.
+const cluster = require("cluster");
+const os = require("os");
+const requestedWorkers = String(process.env.API_WORKERS || "1").trim().toLowerCase();
+const workerCount = requestedWorkers === "auto"
+  ? Math.min(8, Math.max(1, (os.availableParallelism ? os.availableParallelism() : os.cpus().length)))
+  : Math.min(32, Math.max(1, parseInt(requestedWorkers, 10) || 1));
+
+if (workerCount > 1 && cluster.isPrimary) {
+  const fork = (runsSchedulers) => {
+    const worker = cluster.fork({ EDMS_RUN_SCHEDULERS: runsSchedulers ? "1" : "0" });
+    worker.runsSchedulers = runsSchedulers;
+    return worker;
+  };
+  for (let i = 0; i < workerCount; i++) fork(i === 0);
+  let restarts = 0;
+  cluster.on("exit", (worker, code, signal) => {
+    console.error("[cluster] worker " + worker.process.pid + " exited (" + (signal || code) + "), restarting");
+    // Back off if workers are crash-looping (bad config, DB down).
+    restarts++;
+    setTimeout(() => { restarts = Math.max(0, restarts - 1); }, 60000);
+    setTimeout(() => fork(worker.runsSchedulers), restarts > 5 ? 10000 : 500);
+  });
+  console.log("[cluster] primary " + process.pid + " started " + workerCount + " API workers");
+  return; // eslint-disable-line no-useless-return -- primary does no HTTP work
+}
+const runSchedulers = process.env.EDMS_RUN_SCHEDULERS !== "0";
 const express = require("express");
 const helmet = require("helmet");
 const cors = require("cors");
@@ -79,10 +114,13 @@ app.use(
   cors({
     origin: process.env.CLIENT_URL || "*",
     credentials: true,
+    exposedHeaders: ["X-EDMS-ETag", "Content-Disposition"],
   }),
 );
 
 app.use(express.json({ limit: "2mb" }));
+// Opt-in, per-user conditional GETs for the app (see the middleware).
+app.use("/api", require("./middleware/revalidate.middleware").revalidate);
 app.use(express.urlencoded({ extended: true }));
 app.use(requestLogger);
 
@@ -150,6 +188,8 @@ const PORT = process.env.PORT || 4000;
     });
     process.exit(1);
   }
+
+  if (!runSchedulers) return;
 
   // Background jobs start after the API is up. One failing (e.g. a table
   // missing after an incomplete import) is logged but must not take the

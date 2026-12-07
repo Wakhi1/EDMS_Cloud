@@ -8,6 +8,7 @@ import '../../../core/models/notification_item.dart';
 import '../../../core/theme/pspf_tokens.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
+import '../../../core/theme/ui_config.dart';
 import '../providers/notifications_providers.dart';
 
 /// The right-hand slide-in "bar" from the design mockup
@@ -49,8 +50,7 @@ class _NotificationsPanelState extends ConsumerState<NotificationsPanel> {
     final hasUnread = notifsAsync.valueOrNull?.any((n) => !n.isRead) ?? false;
 
     return Drawer(
-      width: 330,
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.zero),
+      width: context.ui.d('notificationsDrawerWidth'),
       child: Column(
         children: [
           Container(

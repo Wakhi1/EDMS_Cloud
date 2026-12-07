@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/widgets/stat_grid.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/document_record.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../capture/providers/capture_providers.dart';
@@ -99,15 +101,36 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     final hasQuery = q.trim().isNotEmpty || !filters.isEmpty;
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Records / Search & retrieval', style: Theme.of(context).textTheme.titleMedium),
+          Text('Search & retrieval', style: Theme.of(context).textTheme.titleLarge),
           const SizedBox(height: 12),
+          if (hasQuery)
+            Builder(
+              builder: (context) {
+                final docs = resultsAsync.valueOrNull;
+                final t = context.tokens;
+                int of(String s) => docs?.where((d) => d.status == s).length ?? 0;
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: StatGrid(
+                    items: [
+                      StatItem(Icons.search, 'Matches', docs == null ? '…' : '${docs.length}'),
+                      StatItem(Icons.edit_note, 'Draft', '${of('draft')}', color: t.info),
+                      StatItem(Icons.hourglass_top, 'Pending', '${of('pending_approval')}', color: t.warn),
+                      StatItem(Icons.verified_outlined, 'Approved / final', '${of('approved') + of('declared_final')}', color: t.ok),
+                      StatItem(Icons.category_outlined, 'Types', docs == null ? '…' : '${docs.map((d) => d.documentType).whereType<String>().toSet().length}'),
+                      StatItem(Icons.apartment_outlined, 'Departments', docs == null ? '…' : '${docs.map((d) => d.department).whereType<String>().toSet().length}'),
+                    ],
+                  ),
+                );
+              },
+            ),
           Container(
             padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+            decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

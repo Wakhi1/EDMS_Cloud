@@ -5,10 +5,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../../core/access/access.dart';
+import '../../../core/widgets/stat_grid.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/error_banner.dart';
 
 class SecurityScreen extends ConsumerStatefulWidget {
@@ -46,16 +49,32 @@ class _SecurityScreenState extends ConsumerState<SecurityScreen> {
     final user = ref.watch(currentUserProvider);
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: SingleChildScrollView(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Security & Access / Authentication & Sessions', style: Theme.of(context).textTheme.titleMedium),
+            Text('Authentication & Sessions', style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 12),
+            Builder(
+              builder: (context) {
+                final a = ref.watch(accessProvider);
+                final allowed = a.modules.values.where((m) => m.enabled && m.view).length;
+                return StatGrid(
+                  items: [
+                    StatItem(Icons.badge_outlined, 'Role', user?.role ?? '—'),
+                    StatItem(Icons.visibility_outlined, 'Records you see', kDataScopeLabels[a.dataScope]?.$1 ?? a.dataScope),
+                    StatItem(Icons.tune, 'You can configure', kConfigScopeLabels[a.configScope]?.$1 ?? a.configScope),
+                    StatItem(Icons.apps_outlined, 'Modules you open', a.modules.isEmpty ? '…' : '$allowed'),
+                    StatItem(Icons.verified_user_outlined, 'MFA this session', user?.mfaSatisfied == true ? 'Verified' : 'Not required', color: user?.mfaSatisfied == true ? tokens.ok : null),
+                  ],
+                );
+              },
+            ),
             const SizedBox(height: 16),
-            Container(
+            Container(clipBehavior: context.ui.cardClip, 
               width: double.infinity,
-              decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+              decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
               padding: const EdgeInsets.all(14),
               child: Row(
                 children: [
@@ -171,9 +190,9 @@ class _AuthenticatorAppCardState extends ConsumerState<_AuthenticatorAppCard> {
     final textTheme = Theme.of(context).textTheme;
     final isEnrolling = _qrDataUrl != null;
 
-    return Container(
+    return Container(clipBehavior: context.ui.cardClip, 
       width: double.infinity,
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -316,9 +335,9 @@ class _BackupCodesCardState extends ConsumerState<_BackupCodesCard> {
     final tokens = context.tokens;
     final textTheme = Theme.of(context).textTheme;
 
-    return Container(
+    return Container(clipBehavior: context.ui.cardClip, 
       width: double.infinity,
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

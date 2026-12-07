@@ -6,7 +6,13 @@ import '../../../core/api/api_providers.dart';
 import '../../../core/models/document_type_row.dart';
 import '../../../core/models/retention_class_row.dart';
 import '../../../core/models/retention_due_item.dart';
+import 'package:go_router/go_router.dart';
+
+import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/widgets/stat_grid.dart';
+import '../../dashboard/providers/dashboard_providers.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/result_dialog.dart';
@@ -35,11 +41,14 @@ class RetentionScreen extends StatelessWidget {
     const due = _DisposalDueSection();
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Governance / Retention & Disposal', style: Theme.of(context).textTheme.titleMedium),
+          Text('Retention & Disposal', style: Theme.of(context).textTheme.titleLarge),
+          Text('Retention schedules, what is due for disposal, and records still missing a class', style: TextStyle(fontSize: 12, color: context.tokens.ink2)),
+          const SizedBox(height: 12),
+          const _RetentionStats(),
           const SizedBox(height: 14),
           Expanded(
             child: wide
@@ -57,6 +66,40 @@ class RetentionScreen extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Retention summary; "Unclassified" opens the Repository worklist of
+/// records with no retention class.
+class _RetentionStats extends ConsumerWidget {
+  const _RetentionStats();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.tokens;
+    final classes = ref.watch(retentionClassesProvider).valueOrNull;
+    final due = ref.watch(retentionDueProvider).valueOrNull;
+    final gov = ref.watch(dashboardInsightsProvider).valueOrNull?.governance;
+    final unclassified = gov == null ? null : gov.liveRecords - (gov.coverage.where((c) => c.key == 'retention').firstOrNull?.count ?? 0);
+    final now = DateTime.now();
+    final overdue = due?.where((d) => (DateTime.tryParse(d.retentionDueAt) ?? now).isBefore(now)).length;
+    return StatGrid(
+      items: [
+        StatItem(Icons.event_note_outlined, 'Retention classes', classes == null ? '…' : '${classes.length}'),
+        StatItem(Icons.hourglass_bottom, 'Due for disposal', due == null ? '…' : '${due.length}', color: (due?.isNotEmpty ?? false) ? tokens.warn : tokens.ok),
+        StatItem(Icons.warning_amber_outlined, 'Overdue', overdue == null ? '…' : '$overdue', color: (overdue ?? 0) > 0 ? tokens.bad : tokens.ok),
+        StatItem(
+          Icons.help_outline,
+          'Unclassified records',
+          unclassified == null ? '—' : '$unclassified',
+          color: (unclassified ?? 0) > 0 ? tokens.warn : tokens.ok,
+          onTap: (unclassified ?? 0) > 0 ? () => context.go('${RoutePaths.repository}?retention=none') : null,
+          tooltip: 'Open the records that still need a retention class',
+        ),
+        StatItem(Icons.verified_outlined, 'Coverage', switch (gov?.coverage.where((c) => c.key == 'retention').firstOrNull?.pct) { final p? => '${p.toStringAsFixed(0)}%', _ => '—' }),
+        StatItem(Icons.gavel_outlined, 'Need RM approval', classes == null ? '…' : '${classes.where((c) => c.requiresRecordsManagerApproval).length}'),
+      ],
     );
   }
 }
@@ -133,8 +176,8 @@ class _RetentionClassesSection extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
     final classesAsync = ref.watch(retentionClassesProvider);
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -145,6 +188,8 @@ class _RetentionClassesSection extends ConsumerWidget {
               children: [
                 Text('RETENTION CLASSES', style: textTheme.labelSmall),
                 const Spacer(),
+                const CollectionViewToggle(page: 'retention'),
+                const SizedBox(width: 6),
                 TextButton(onPressed: () => _create(context, ref), child: const Text('+ New')),
               ],
             ),
@@ -157,6 +202,34 @@ class _RetentionClassesSection extends ConsumerWidget {
             ),
             data: (rows) {
               if (rows.isEmpty) return const Padding(padding: EdgeInsets.all(12), child: Text('No retention classes defined.'));
+              if (ref.watch(collectionViewProvider('retention')) == CollectionView.grid) {
+                return Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                  child: EntityGrid(
+                    shrinkWrap: true,
+                    minTileWidth: 220,
+                    tileHeight: 140,
+                    children: [
+                      for (final r in rows)
+                        EntityCard(
+                          leading: Icon(Icons.event_note_outlined, color: tokens.accD),
+                          title: r.name,
+                          subtitle: r.code,
+                          accent: r.disposalAction.contains('destroy') ? tokens.bad : tokens.accD,
+                          badges: [
+                            TagChip('${r.retentionYears} year${r.retentionYears == 1 ? '' : 's'}', icon: Icons.schedule),
+                            TagChip(r.disposalAction.replaceAll('_', ' ')),
+                            if (r.requiresRecordsManagerApproval) TagChip('RM approval', color: tokens.warn),
+                          ],
+                          actions: [
+                            IconButton(tooltip: 'Edit', icon: const Icon(Icons.edit_outlined, size: 18), onPressed: () => _edit(context, ref, r)),
+                            IconButton(tooltip: 'Delete', icon: Icon(Icons.delete_outline, size: 18, color: tokens.bad), onPressed: () => _delete(context, ref, r)),
+                          ],
+                        ),
+                    ],
+                  ),
+                );
+              }
               return Column(
                 children: [
                   for (final r in rows)
@@ -226,8 +299,8 @@ class _DisposalDueSection extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
     final dueAsync = ref.watch(retentionDueProvider);
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
@@ -346,8 +419,8 @@ class _DocumentTypesSection extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
     final typesAsync = ref.watch(documentTypesProvider);
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,

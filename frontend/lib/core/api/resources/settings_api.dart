@@ -54,10 +54,10 @@ class SettingsApi {
     return _client.unwrap(response, (data) => UserPreferences.fromJson(data as Map<String, dynamic>));
   }
 
-  Future<void> updateMyPreferences({String? themeMode, String? density}) async {
+  Future<void> updateMyPreferences({String? themeMode, String? density, Map<String, Object>? uiConfig}) async {
     final response = await _client.put(
       Endpoints.settingsMyPreferences,
-      data: {'themeMode': ?themeMode, 'density': ?density},
+      data: {'themeMode': ?themeMode, 'density': ?density, 'uiConfig': ?uiConfig},
     );
     _client.unwrap(response, (_) => null);
   }

@@ -12,9 +12,21 @@ const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middleware/auth.middleware');
 const { requireModuleAccess } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
+const access = require('../services/access.service');
 
 const router = express.Router();
 router.use(authenticate);
+
+/** Configuration scope: creating needs company scope; editing/deleting needs the department in scope. */
+router.use(asyncHandler(async (req, res, next) => {
+  if (req.method === 'GET') return next();
+  access.invalidateAccess();
+  const id = req.path.split('/').filter(Boolean)[0];
+  const allowed = id
+    ? await access.canConfigureDepartment(req.user, id)
+    : req.user.role === 'System Administrator' || (await access.profile(req.user)).configScope === 'company';
+  return allowed ? next() : fail(res, 'Your role may not change this department', 403);
+}));
 
 /** GET /api/departments */
 router.get('/', requireModuleAccess('departments'), asyncHandler(async (req, res) => {
@@ -25,7 +37,7 @@ router.get('/', requireModuleAccess('departments'), asyncHandler(async (req, res
 /** POST /api/departments — { name, description } */
 router.post(
   '/',
-  requireModuleAccess('departments', true),
+  requireModuleAccess('departments', 'create'),
   [body('name').trim().notEmpty()],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
@@ -68,7 +80,7 @@ router.put(
 );
 
 /** DELETE /api/departments/:id — refuses if still referenced by users, folders, or documents. */
-router.delete('/:id', requireModuleAccess('departments', true), asyncHandler(async (req, res) => {
+router.delete('/:id', requireModuleAccess('departments', 'delete'), asyncHandler(async (req, res) => {
   const [[dept]] = await pool.query('SELECT id, name FROM departments WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
   if (!dept) return fail(res, 'Department not found', 404);
 

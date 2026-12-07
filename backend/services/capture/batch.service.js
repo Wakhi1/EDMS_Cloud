@@ -43,7 +43,7 @@ async function createBatch({ source, createdBy }) {
  * Never throws — always resolves, recording success/failure as a
  * capture_batch_items row either way.
  */
-async function processFile(batchId, { buffer, fileName, mimeType, defaultFolderId, createdBy, companyId, ip, overrideDocumentTypeId }) {
+async function processFile(batchId, { buffer, fileName, mimeType, defaultFolderId, createdBy, companyId, ip, overrideDocumentTypeId, departmentId }) {
   let claimedIndex;
   try {
     // Read the file's text once — the text layer of PDFs/Office files, and
@@ -83,7 +83,7 @@ async function processFile(batchId, { buffer, fileName, mimeType, defaultFolderI
 
     const result = await registerDocument({
       buffer, originalName: fileName, mimeType,
-      recordNo: claimedIndex.indexValue, title: fileName, documentTypeId, folderId: defaultFolderId,
+      recordNo: claimedIndex.indexValue, title: fileName, documentTypeId, folderId: defaultFolderId, departmentId: departmentId || null,
       memberNumber: suggestMemberNumber(fileName) || suggestMemberNumber(text), classification: 'internal',
       userId: createdBy, ip, ocrResult,
     });
@@ -162,7 +162,7 @@ async function completeBatch(batchId) {
  * service account) and manual "run now"/bulk-upload triggers (a real
  * signed-in user).
  */
-async function runBatch({ source, files, defaultFolderId, documentTypeId, createdBy, ip }) {
+async function runBatch({ source, files, defaultFolderId, documentTypeId, departmentId, createdBy, ip }) {
   const effectiveCreatedBy = createdBy || Number(process.env.SYSTEM_INTAKE_USER_ID);
   const effectiveFolderId = defaultFolderId || Number(process.env.CAPTURE_DEFAULT_FOLDER_ID);
 
@@ -188,6 +188,7 @@ async function runBatch({ source, files, defaultFolderId, documentTypeId, create
       companyId: batch.companyId,
       ip,
       overrideDocumentTypeId: documentTypeId,
+      departmentId,
     });
     items.push({ fileName: file.fileName, storedName: file.storedName, ...outcome });
   }

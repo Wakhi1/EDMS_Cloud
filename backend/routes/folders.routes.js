@@ -52,7 +52,7 @@ router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res)
 /** POST /api/folders */
 router.post(
   '/',
-  requireModuleAccess('repository', true),
+  requireModuleAccess('repository', 'create'),
   [body('name').trim().notEmpty()],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
@@ -151,7 +151,7 @@ router.put(
 );
 
 /** DELETE /api/folders/:id — refuses if the folder has documents or subfolders. */
-router.delete('/:id', requireModuleAccess('repository', true), asyncHandler(async (req, res) => {
+router.delete('/:id', requireModuleAccess('repository', 'delete'), asyncHandler(async (req, res) => {
   const [[folder]] = await pool.query('SELECT id, path FROM folders WHERE id = ?', [req.params.id]);
   if (!folder) return fail(res, 'Folder not found', 404);
   if (!await aclService.hasAccess(req.user.id, req.user.role, 'folder', folder.id, 'edit')) {

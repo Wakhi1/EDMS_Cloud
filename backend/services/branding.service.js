@@ -8,17 +8,16 @@
  * offline-resilience case here the way there is for license enforcement.
  */
 const logger = require('../config/logger');
-const { getStoredLicenseKey, verifyLicenseKeyWithProvider } = require('./license.service');
+const { getLicensedCompany } = require('./license.service');
 
 const HOME_BRANDING_CACHE_MS = 5 * 60 * 1000;
 let homeBrandingCache = null; // { value, expiresAt }
 
 /** No local companies table — the company this deployment brands as is whichever one its stored license key verifies to, live. */
 async function homeCompanyCode() {
-  const licenseKey = await getStoredLicenseKey();
-  if (!licenseKey) return null;
-  const verification = await verifyLicenseKeyWithProvider(licenseKey);
-  return verification.valid ? verification.companyCode : null;
+  // From the locally verified license — no network round trip.
+  const company = await getLicensedCompany();
+  return company ? company.companyCode : null;
 }
 
 /**

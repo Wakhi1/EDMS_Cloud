@@ -1,6 +1,7 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/models/department_row.dart';
 import '../../../../core/models/document_type_row.dart';
 import '../../../../core/models/folder_row.dart';
 import '../../../../core/theme/pspf_tokens.dart';
@@ -13,17 +14,19 @@ import '../../../../core/utils/mime_type.dart';
 /// mobile browser, the same file picker already opens the camera/gallery
 /// natively, so no separate device-capture API is needed.
 class NewBatchDialog extends StatefulWidget {
-  const NewBatchDialog({super.key, required this.folders, required this.documentTypes});
+  const NewBatchDialog({super.key, required this.folders, required this.documentTypes, this.departments = const []});
 
   final List<FolderRow> folders;
   final List<DocumentTypeRow> documentTypes;
+  final List<DepartmentRow> departments;
 
-  static Future<({List<({List<int> bytes, String fileName, String mimeType})> files, String source, int folderId, int? documentTypeId})?> show(
+  static Future<({List<({List<int> bytes, String fileName, String mimeType})> files, String source, int folderId, int? documentTypeId, int? departmentId})?> show(
     BuildContext context, {
     required List<FolderRow> folders,
     required List<DocumentTypeRow> documentTypes,
+    List<DepartmentRow> departments = const [],
   }) {
-    return showDialog(context: context, builder: (_) => NewBatchDialog(folders: folders, documentTypes: documentTypes));
+    return showDialog(context: context, builder: (_) => NewBatchDialog(folders: folders, documentTypes: documentTypes, departments: departments));
   }
 
   @override
@@ -35,6 +38,7 @@ class _NewBatchDialogState extends State<NewBatchDialog> {
   String _source = 'manual_upload';
   int? _folderId;
   int? _documentTypeId;
+  int? _departmentId;
   bool _picking = false;
 
   @override
@@ -59,7 +63,7 @@ class _NewBatchDialogState extends State<NewBatchDialog> {
       for (final f in _picked)
         (bytes: await f.readAsBytes(), fileName: f.name, mimeType: mimeTypeForExtension(extensionOf(f.name))),
     ];
-    if (mounted) Navigator.of(context).pop((files: files, source: _source, folderId: _folderId!, documentTypeId: _documentTypeId));
+    if (mounted) Navigator.of(context).pop((files: files, source: _source, folderId: _folderId!, documentTypeId: _documentTypeId, departmentId: _departmentId));
   }
 
   @override
@@ -116,6 +120,17 @@ class _NewBatchDialogState extends State<NewBatchDialog> {
                 for (final t in widget.documentTypes) DropdownMenuItem(value: t.id, child: Text(t.name, overflow: TextOverflow.ellipsis)),
               ],
               onChanged: (v) => setState(() => _documentTypeId = v),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int?>(
+              initialValue: _departmentId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Department', isDense: true, helperText: '"All departments" makes the records visible to every department'),
+              items: [
+                const DropdownMenuItem(value: null, child: Text('All departments')),
+                for (final d in widget.departments) DropdownMenuItem(value: d.id, child: Text(d.name, overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => setState(() => _departmentId = v),
             ),
             const SizedBox(height: 8),
             Text(

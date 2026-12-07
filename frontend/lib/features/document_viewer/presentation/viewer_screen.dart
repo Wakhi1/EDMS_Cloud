@@ -5,11 +5,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../../core/access/access.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/document_record.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/utils/file_saver/file_saver.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/document_preview/csv_preview.dart';
@@ -21,6 +23,7 @@ import '../../../core/widgets/document_preview/xlsx_preview.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/result_dialog.dart';
 import '../../../core/widgets/status_chip.dart';
+import '../../comments/comments_panel.dart';
 import '../providers/viewer_providers.dart';
 import 'extracted_text_panel.dart';
 import 'route_for_approval_dialog.dart';
@@ -177,7 +180,7 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
 
     setState(() => _downloading = true);
     try {
-      final content = await ref.read(documentsApiProvider).content(doc.id, reason: reason);
+      final content = await ref.read(documentsApiProvider).content(doc.id, reason: reason, download: true);
       final fileName = content.fileName ?? '${doc.recordNo}.pdf';
       final saved = await saveBytes(bytes: content.bytes, fileName: fileName, mimeType: content.contentType);
       if (mounted && saved) {
@@ -248,18 +251,26 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
       runSpacing: 8,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        ElevatedButton.icon(
-          onPressed: _downloading ? null : _download,
-          icon: _downloading ? busy : const Icon(PhosphorIconsRegular.downloadSimple, size: 15),
-          label: const Text('Download'),
-        ),
-        if (doc.status == 'approved')
+        // Hidden when the record (or the role) doesn't allow downloading —
+        // the server refuses it too.
+        if (doc.may('download'))
+          ElevatedButton.icon(
+            onPressed: _downloading ? null : _download,
+            icon: _downloading ? busy : const Icon(PhosphorIconsRegular.downloadSimple, size: 15),
+            label: const Text('Download'),
+          )
+        else
+          Tooltip(
+            message: 'Your access to this record does not include downloading',
+            child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.file_download_off_outlined, size: 15, color: tokens.ink3), const SizedBox(width: 4), Text('View only', style: TextStyle(fontSize: 12, color: tokens.ink3))]),
+          ),
+        if (doc.status == 'approved' && doc.may('edit'))
           OutlinedButton.icon(
             onPressed: _declaring ? null : _declareFinal,
             icon: _declaring ? busy : const Icon(PhosphorIconsRegular.sealCheck, size: 15),
             label: const Text('Declare final'),
           )
-        else if (doc.status == 'draft' || doc.status == 'rejected')
+        else if ((doc.status == 'draft' || doc.status == 'rejected') && doc.may('edit'))
           OutlinedButton.icon(
             onPressed: _routing ? null : _routeForApproval,
             icon: _routing ? busy : const Icon(PhosphorIconsRegular.flowArrow, size: 15),
@@ -280,8 +291,8 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
           },
           itemBuilder: (_) => [
             const PopupMenuItem(value: 'versions', child: Text('Version history')),
-            const PopupMenuItem(value: 'access', child: Text('Manage access')),
-            if (doc.status != 'draft' && doc.status != 'rejected') const PopupMenuItem(value: 'route', child: Text('Route for approval')),
+            if (doc.may('manage_access')) const PopupMenuItem(value: 'access', child: Text('Manage access')),
+            if (doc.status != 'draft' && doc.status != 'rejected' && doc.may('edit')) const PopupMenuItem(value: 'route', child: Text('Route for approval')),
           ],
         ),
       ],
@@ -366,8 +377,8 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
       return '${t.day} ${months[t.month - 1]} ${t.year}';
     }
 
-    final panel = Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    final panel = Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -378,8 +389,12 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
             ('Type', doc.documentType),
             ('File plan', doc.folderPath),
             ('Department', doc.department),
+            ('Client', doc.clientName),
             ('Custodian', doc.ownerName),
+            ('Retention', doc.retentionClassName),
           ]),
+          if (doc.capabilities != null)
+            section('Your access', [('Allowed', doc.capabilities!.map((c) => kCapabilityLabels[c]?.$1 ?? c).join(', '))]),
           section('Member', [('Name', doc.memberName), ('Number', doc.memberNumber)]),
           section('File', [
             ('File name', doc.fileName),
@@ -394,8 +409,8 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
     );
 
     Widget messageBox({required IconData icon, required String message, Widget? action}) {
-      return Container(
-        decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+      return Container(clipBehavior: context.ui.cardClip, 
+        decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
         padding: const EdgeInsets.all(24),
         alignment: Alignment.center,
         child: Column(
@@ -471,7 +486,7 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
             fileName: _previewFileName ?? doc.title,
             contentType: contentType,
             sizeBytes: bytes.length,
-            onDownload: _downloading ? null : _download,
+            onDownload: _downloading || !doc.may('download') ? null : _download,
           ),
         );
       }
@@ -500,8 +515,8 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
       ),
     );
 
-    final preview = Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    final preview = Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -538,10 +553,16 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
               children: [
                 Expanded(child: preview),
                 const SizedBox(width: 16),
-                SizedBox(width: 300, child: panel),
+                SizedBox(
+                  width: 340,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [panel, const SizedBox(height: 16), CommentsPanel(documentId: doc.id)],
+                  ),
+                ),
               ],
             )
-          else ...[preview, const SizedBox(height: 16), panel],
+          else ...[preview, const SizedBox(height: 16), panel, const SizedBox(height: 16), CommentsPanel(documentId: doc.id)],
         ],
       ),
     );

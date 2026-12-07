@@ -136,7 +136,7 @@ router.post(
     const licenseCheck = await checkDeploymentLicense('login');
     if (!licenseCheck.ok) {
       await logAudit({ userId: user.id, companyId: user.company_id, action: 'Login failed', recordType: 'user', recordId: user.id, detail: `License check failed: ${licenseCheck.reason}`, ip: req.ip });
-      return fail(res, 'This deployment\'s license is not active. Contact your administrator.', 403);
+      return fail(res, licenseCheck.message || 'This deployment\'s license is not active. Contact your administrator.', 403, { license: { status: licenseCheck.status } });
     }
 
     await pool.query('UPDATE users SET failed_login_attempts = 0, last_login_at = NOW(), last_login_ip = ? WHERE id = ?', [req.ip, user.id]);
@@ -319,7 +319,7 @@ async function completeFederatedSignIn(req, res, profile, providerName) {
   const licenseCheck = await checkDeploymentLicense('login');
   if (!licenseCheck.ok) {
     await logAudit({ userId: user.id, companyId: user.company_id, action: 'Login failed', recordType: 'user', recordId: user.id, detail: `License check failed: ${licenseCheck.reason}`, ip: req.ip });
-    return fail(res, 'This deployment\'s license is not active. Contact your administrator.', 403);
+    return fail(res, licenseCheck.message || 'This deployment\'s license is not active. Contact your administrator.', 403, { license: { status: licenseCheck.status } });
   }
 
   const mfaMandatory = !!user.mfa_required || !!user.mfa_enabled;

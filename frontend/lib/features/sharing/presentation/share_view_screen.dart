@@ -8,6 +8,7 @@ import '../../../core/branding/branding_provider.dart';
 import '../../../core/models/company_branding.dart';
 import '../../../core/models/share_public_info.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/utils/open_url/open_url.dart';
 import '../../../core/widgets/company_logo_box.dart';
 
@@ -62,9 +63,9 @@ class _ShareViewScreenState extends ConsumerState<ShareViewScreen> {
                       return _MessageCard(icon: Icons.link_off, message: message, tokens: tokens);
                     }
                     final info = snapshot.data!;
-                    return Container(
+                    return Container(clipBehavior: context.ui.cardClip, 
                       width: double.infinity,
-                      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+                      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
                       padding: const EdgeInsets.all(20),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -111,9 +112,9 @@ class _MessageCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return Container(clipBehavior: context.ui.cardClip, 
       width: double.infinity,
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       padding: const EdgeInsets.all(24),
       child: Column(
         children: [

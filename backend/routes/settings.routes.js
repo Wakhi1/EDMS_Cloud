@@ -15,7 +15,8 @@ const {
   requireModuleAccess, allowRoles, isHomeCompany, isHomeCompanyAdmin, requireHomeCompanyAdmin,
 } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
-const { getStoredLicenseKey, verifyLicenseKeyWithProvider } = require('../services/license.service');
+const access = require('../services/access.service');
+const { getLicensedCompany } = require('../services/license.service');
 
 const { MIN_RETENTION_DAYS } = require('../services/audit/retention.scheduler');
 const { getSetting } = require('../services/settings.service');
@@ -42,6 +43,48 @@ router.get('/', requireModuleAccess('settings'), asyncHandler(async (req, res) =
  * deployment-wide things (system settings, integrations, backups, the
  * active watermark), so screens can hide what would be refused.
  */
+/**
+ * GET /api/settings/my-access — what the signed-in user may do: module
+ * actions, data/config scope and the company's turned-off modules. The app
+ * uses it to hide menus and buttons; the server still checks every call.
+ */
+router.get('/my-access', asyncHandler(async (req, res) => ok(res, await access.summary(req.user))));
+
+/** GET /api/settings/features — every module with whether it is on and whether it can be turned off. */
+router.get('/features', asyncHandler(async (req, res) => {
+  const disabled = await access.disabledModules(req.user.companyId);
+  const toggleable = new Set(access.TOGGLEABLE_MODULES);
+  const known = [...access.MODULES, { key: 'sharing', label: 'Share links', group: 'Records' }];
+  return ok(res, known.map((m) => ({ ...m, toggleable: toggleable.has(m.key), enabled: !disabled.has(m.key) })));
+}));
+
+/**
+ * PUT /api/settings/features — { module, enabled } (System Administrator).
+ * Per company: turning a module off hides it and blocks its API for this
+ * organisation only; nothing else is affected and no data is removed.
+ */
+router.put(
+  '/features',
+  allowRoles('System Administrator'),
+  [body('module').isIn(access.TOGGLEABLE_MODULES), body('enabled').isBoolean()],
+  asyncHandler(async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
+    const enabled = req.body.enabled === true || req.body.enabled === 'true';
+    await pool.query(
+      `INSERT INTO company_feature_flags (company_id, module, enabled, updated_by) VALUES (?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE enabled = VALUES(enabled), updated_by = VALUES(updated_by)`,
+      [req.user.companyId, req.body.module, enabled ? 1 : 0, req.user.id]
+    );
+    access.invalidateAccess();
+    await logAudit({
+      userId: req.user.id, companyId: req.user.companyId, action: 'Edit', recordType: 'feature_flag', recordId: req.body.module,
+      detail: `Module "${req.body.module}" turned ${enabled ? 'on' : 'off'}`, ip: req.ip,
+    });
+    return ok(res, null, `Module turned ${enabled ? 'on' : 'off'}`);
+  })
+);
+
 router.get('/deployment-access', asyncHandler(async (req, res) => ok(res, {
   homeCompany: isHomeCompany(req.user),
   canManage: isHomeCompanyAdmin(req.user),
@@ -63,30 +106,84 @@ router.get('/scanning', asyncHandler(async (req, res) => {
   });
 }));
 
+/**
+ * user_preferences.ui_config holds the granular appearance settings
+ * (frontend core/theme/ui_config.dart) as JSON text. Added lazily the first
+ * time it's needed so a deployment that hasn't run
+ * scripts/migrate-ui-config.js keeps working; memoised per process.
+ */
+let uiConfigColumnReady = null;
+function ensureUiConfigColumn() {
+  if (!uiConfigColumnReady) {
+    uiConfigColumnReady = (async () => {
+      const [[row]] = await pool.query(
+        `SELECT COUNT(*) AS n FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'user_preferences' AND COLUMN_NAME = 'ui_config'`
+      );
+      if (row.n === 0) await pool.query('ALTER TABLE user_preferences ADD COLUMN ui_config MEDIUMTEXT NULL');
+    })().catch((err) => {
+      uiConfigColumnReady = null; // retry on the next request
+      throw err;
+    });
+  }
+  return uiConfigColumnReady;
+}
+
+const UI_CONFIG_MAX_BYTES = 16 * 1024;
+
 /** GET /api/settings/me/preferences — per-user appearance/UX settings. Registered before PUT /:key (a wildcard route) so it isn't shadowed. */
 router.get('/me/preferences', asyncHandler(async (req, res) => {
-  const [[row]] = await pool.query('SELECT theme_mode, density FROM user_preferences WHERE user_id = ?', [req.user.id]);
-  return ok(res, row || { theme_mode: 'system', density: 'comfortable' });
+  await ensureUiConfigColumn();
+  const [[row]] = await pool.query('SELECT theme_mode, density, ui_config FROM user_preferences WHERE user_id = ?', [req.user.id]);
+  if (!row) return ok(res, { theme_mode: 'system', density: 'comfortable', ui_config: null });
+  let uiConfig = null;
+  try {
+    uiConfig = row.ui_config ? JSON.parse(row.ui_config) : null;
+  } catch (_) {
+    uiConfig = null;
+  }
+  return ok(res, { theme_mode: row.theme_mode, density: row.density, ui_config: uiConfig });
 }));
 
-/** PUT /api/settings/me/preferences — { themeMode?, density? } */
+/** PUT /api/settings/me/preferences — { themeMode?, density?, uiConfig? } */
 router.put(
   '/me/preferences',
   [
     body('themeMode').optional().isIn(['system', 'light', 'dark']),
     body('density').optional().isIn(['comfortable', 'compact']),
+    body('uiConfig').optional().isObject(),
   ],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
 
-    const { themeMode, density } = req.body;
+    const { themeMode, density, uiConfig } = req.body;
+
+    // A flat map of setting name -> scalar. The client re-validates every
+    // key and range on load, so the server only bounds shape and size.
+    let uiConfigJson = null;
+    if (uiConfig !== undefined) {
+      const clean = {};
+      for (const [k, v] of Object.entries(uiConfig)) {
+        if (/^[A-Za-z0-9_.]{1,64}$/.test(k) && ['string', 'number', 'boolean'].includes(typeof v)) clean[k] = v;
+      }
+      uiConfigJson = JSON.stringify(clean);
+      if (Buffer.byteLength(uiConfigJson) > UI_CONFIG_MAX_BYTES) return fail(res, 'Appearance settings are too large.', 422);
+      await ensureUiConfigColumn();
+    }
+
+    const withUi = uiConfigJson !== null;
     await pool.query(
-      `INSERT INTO user_preferences (user_id, company_id, theme_mode, density) VALUES (?, ?, COALESCE(?, 'system'), COALESCE(?, 'comfortable'))
+      `INSERT INTO user_preferences (user_id, company_id, theme_mode, density${withUi ? ', ui_config' : ''})
+       VALUES (?, ?, COALESCE(?, 'system'), COALESCE(?, 'comfortable')${withUi ? ', ?' : ''})
        ON DUPLICATE KEY UPDATE
          theme_mode = COALESCE(?, theme_mode),
-         density = COALESCE(?, density)`,
-      [req.user.id, req.user.companyId, themeMode || null, density || null, themeMode || null, density || null]
+         density = COALESCE(?, density)${withUi ? ', ui_config = VALUES(ui_config)' : ''}`,
+      [
+        req.user.id, req.user.companyId, themeMode || null, density || null,
+        ...(withUi ? [uiConfigJson] : []),
+        themeMode || null, density || null,
+      ]
     );
     return ok(res, null, 'Preferences updated');
   })
@@ -113,14 +210,14 @@ router.put(
     const errors = validationResult(req);
     if (!errors.isEmpty()) return fail(res, 'Enter colors as #RRGGBB.', 422, errors.array());
 
-    const licenseKey = await getStoredLicenseKey();
-    if (!licenseKey) return fail(res, 'This deployment has no active license to update branding for.', 409);
+    const company = await getLicensedCompany();
+    if (!company) return fail(res, 'This deployment has no active license to update branding for.', 409);
+    const { licenseKey } = company;
+    const verification = company;
 
     const baseUrl = process.env.PLATFORM_PROVIDER_BASE_URL;
     if (!baseUrl) return fail(res, 'This deployment is not configured to reach Docsecure’s licensing platform.', 502);
 
-    const verification = await verifyLicenseKeyWithProvider(licenseKey);
-    if (!verification.valid) return fail(res, 'This deployment’s license is not currently valid.', 403);
 
     let payload;
     try {

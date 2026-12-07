@@ -16,6 +16,8 @@ abstract class AclEntryRow with _$AclEntryRow {
     @JsonKey(name: 'principal_id') required int principalId,
     @JsonKey(name: 'principal_name') String? principalName,
     @JsonKey(name: 'permission_level') required String permissionLevel,
+    // Comma-separated explicit capabilities for a 'custom' grant (null = the level's defaults).
+    String? capabilities,
     @JsonKey(name: 'granted_by') int? grantedBy,
     @JsonKey(name: 'granted_at') String? grantedAt,
   }) = _AclEntryRow;

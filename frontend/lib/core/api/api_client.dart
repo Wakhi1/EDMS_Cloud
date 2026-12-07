@@ -1,8 +1,14 @@
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 
 import '../env/env.dart';
 import 'api_exception.dart';
 import 'dio_trust_anchor.dart';
+import 'endpoints.dart';
+import '../offline/connectivity.dart';
+import '../offline/offline_cache.dart';
+import '../perf/json_transformer.dart';
 
 /// Thin wrapper around a configured [Dio] instance. Resource classes call
 /// [get]/[post]/[put]/[delete] (not `dio.get` etc directly) so that every
@@ -20,9 +26,17 @@ import 'dio_trust_anchor.dart';
 /// that succeeds after a token refresh never reaches [_guard] as a
 /// failure at all.
 class ApiClient {
-  ApiClient() : dio = _buildDio();
+  ApiClient({OfflineCache? offlineCache}) : dio = _buildDio(), offlineCache = offlineCache ?? OfflineCache() {
+    connectivity = ConnectivityStatus(probe: () => dio.get<dynamic>(Endpoints.health));
+  }
 
   final Dio dio;
+
+  /// Last-known-good GET responses, served when the server is unreachable.
+  final OfflineCache offlineCache;
+
+  /// Online/offline state, derived from real traffic.
+  late final ConnectivityStatus connectivity;
 
   /// Set by core/api/api_providers.dart. Fired whenever a request fails
   /// with 403, so the router can navigate to /access-denied without this
@@ -38,6 +52,8 @@ class ApiClient {
         contentType: 'application/json',
       ),
     );
+    // Large JSON bodies are decoded on a worker core, not the UI isolate.
+    dio.transformer = PooledJsonTransformer();
     applyTrustAnchors(dio);
     return dio;
   }
@@ -49,14 +65,105 @@ class ApiClient {
   /// "not available for your role" message). Screens whose entire purpose
   /// IS the gated module (Repository, a future Reports screen, ...) should
   /// leave this false so a 403 sends the user to /access-denied.
+  ///
+  /// GETs are idempotent, so a connection-level failure (a stale keep-alive
+  /// socket dropped by a proxy, a blip on the network) is retried twice
+  /// with a short backoff before giving up. If it still fails, the last
+  /// cached copy of the same request is returned instead (when one exists)
+  /// and [connectivity] flips to offline. [offline] = false opts a call out
+  /// of the cache (binary downloads, one-shot checks).
   Future<Response<dynamic>> get(
     String path, {
     Map<String, dynamic>? queryParameters,
     Options? options,
     bool silent403 = false,
-  }) {
-    return _guard(() => dio.get<dynamic>(path, queryParameters: queryParameters, options: options), silent403: silent403);
+    bool offline = true,
+  }) async {
+    final cacheable = offline && (options?.responseType == null || options?.responseType == ResponseType.json);
+    if (!cacheable) {
+      return _guard(() => _withRetry(() => dio.get<dynamic>(path, queryParameters: queryParameters, options: options)), silent403: silent403);
+    }
+    final key = OfflineCache.keyFor(path, queryParameters);
+    // Identical GETs already in flight (several widgets watching the same
+    // list at once) share one request.
+    final pending = _inFlight[key];
+    if (pending != null) return pending;
+    final future = _cachedGet(key, path, queryParameters, options, silent403);
+    _inFlight[key] = future;
+    try {
+      return await future;
+    } finally {
+      _inFlight.remove(key);
+    }
   }
+
+  final _inFlight = <String, Future<Response<dynamic>>>{};
+
+  /// GET with revalidation: when a copy is in memory with the server's tag,
+  /// the request carries X-EDMS-If-None-Match and an unchanged answer comes
+  /// back as an empty 304 — the copy is reused without downloading or
+  /// parsing the body again. Tags are per user on the server and this cache
+  /// is scoped per user, so nothing crosses accounts.
+  Future<Response<dynamic>> _cachedGet(String key, String path, Map<String, dynamic>? queryParameters, Options? options, bool silent403) async {
+    await offlineCache.ready;
+    final known = offlineCache.peek(key);
+    final etag = known?.etag;
+    final requestOptions = etag == null
+        ? options
+        : (options ?? Options()).copyWith(
+            headers: {...?options?.headers, 'X-EDMS-If-None-Match': etag},
+            validateStatus: (s) => s != null && ((s >= 200 && s < 300) || s == 304),
+          );
+    try {
+      final response = await _guard(
+        () => _withRetry(() => dio.get<dynamic>(path, queryParameters: queryParameters, options: requestOptions)),
+        silent403: silent403,
+      );
+      if (etag != null && response.statusCode == 304) {
+        return Response<dynamic>(
+          requestOptions: response.requestOptions,
+          data: known!.data,
+          statusCode: 200,
+          headers: response.headers,
+          extra: {'revalidated': true},
+        );
+      }
+      final data = response.data;
+      if (response.statusCode == 200 && (data is Map || data is List)) {
+        unawaited(offlineCache.put(key, data, etag: response.headers.value('x-edms-etag')));
+      }
+      return response;
+    } on ApiException catch (e) {
+      if (!e.isNetworkError) rethrow;
+      final cached = await offlineCache.get(key);
+      if (cached == null) rethrow;
+      connectivity.noteCacheServed(cached.savedAt);
+      return Response<dynamic>(
+        requestOptions: RequestOptions(path: path, queryParameters: queryParameters),
+        data: cached.data,
+        statusCode: 200,
+        extra: {'fromOfflineCache': true, 'cachedAt': cached.savedAt},
+      );
+    }
+  }
+
+  static const _retryDelays = [Duration(milliseconds: 300), Duration(milliseconds: 900)];
+
+  Future<Response<dynamic>> _withRetry(Future<Response<dynamic>> Function() request) async {
+    for (var attempt = 0;; attempt++) {
+      try {
+        return await request();
+      } on DioException catch (e) {
+        if (attempt >= _retryDelays.length || !_isTransient(e)) rethrow;
+        await Future<void>.delayed(_retryDelays[attempt]);
+      }
+    }
+  }
+
+  static bool _isTransient(DioException e) =>
+      e.type == DioExceptionType.connectionError ||
+      e.type == DioExceptionType.connectionTimeout ||
+      (e.type == DioExceptionType.unknown && e.response == null);
 
   Future<Response<dynamic>> post(String path, {dynamic data, Options? options, bool silent403 = false}) {
     return _guard(() => dio.post<dynamic>(path, data: data, options: options), silent403: silent403);
@@ -72,8 +179,15 @@ class ApiClient {
 
   Future<Response<dynamic>> _guard(Future<Response<dynamic>> Function() request, {required bool silent403}) async {
     try {
-      return await request();
+      final response = await request();
+      connectivity.markOnline();
+      return response;
     } on DioException catch (e) {
+      if (e.response != null) {
+        connectivity.markOnline();
+      } else if (_isTransient(e)) {
+        connectivity.markOffline();
+      }
       final apiException = ApiException.fromDioException(e);
       if (apiException.isForbidden && !silent403) onForbidden?.call(apiException);
       throw apiException;

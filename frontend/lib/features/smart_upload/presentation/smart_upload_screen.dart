@@ -10,7 +10,9 @@ import '../../../core/models/folder_row.dart';
 import '../../../core/models/retention_class_row.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/utils/mime_type.dart';
+import '../../departments/providers/departments_providers.dart';
 import '../../integrations/providers/integrations_providers.dart';
 import '../../repository/providers/repository_providers.dart';
 import '../../retention/providers/retention_providers.dart';
@@ -78,7 +80,7 @@ class SmartUploadScreen extends ConsumerWidget {
     final incomplete = rows.where((r) => !r.isReady && !r.isBusy && r.status != UploadRowStatus.committed).length;
 
     final body = Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -113,9 +115,9 @@ class SmartUploadScreen extends ConsumerWidget {
           Expanded(
             child: rows.isEmpty
                 ? _EmptyDropZone(dragAndDrop: dragAndDropEnabled, onBrowse: () => _pickFiles(ref))
-                : Container(
-                    decoration: BoxDecoration(
-                      border: Border.all(color: tokens.line),
+                : Container(clipBehavior: context.ui.cardClip, 
+                    decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+                      border: context.ui.cardBorder(tokens.line),
                       color: tokens.surf,
                     ),
                     child: Column(
@@ -269,6 +271,7 @@ class _DefaultsBar extends ConsumerWidget {
     final tokens = context.tokens;
     final d = ref.watch(uploadDefaultsProvider);
     final retentionClasses = ref.watch(retentionClassesProvider).valueOrNull ?? const <RetentionClassRow>[];
+    final departments = ref.watch(departmentsListProvider).valueOrNull ?? const [];
     void set(UploadDefaults next) {
       ref.read(uploadDefaultsProvider.notifier).state = next;
       // Fill any empty fields right away; overwriting is the explicit button.
@@ -277,9 +280,9 @@ class _DefaultsBar extends ConsumerWidget {
 
     return Container(
       padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-      decoration: BoxDecoration(
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
         color: tokens.surf2,
-        border: Border.all(color: tokens.line),
+        border: context.ui.cardBorder(tokens.line),
       ),
       child: Wrap(
         spacing: 10,
@@ -327,6 +330,18 @@ class _DefaultsBar extends ConsumerWidget {
                 value: d.retentionClassId,
                 items: _retentionItems(retentionClasses, folderDefault: "Folder's default"),
                 onChanged: (v) => set(d.copyWith(retentionClassId: () => v)),
+              ),
+            ),
+          ),
+          SizedBox(
+            width: 230,
+            child: Tooltip(
+              message: 'Which department these records belong to. "All departments" makes them visible to every department.',
+              child: _CompactSelect<int?>(
+                label: 'Department',
+                value: d.departmentId,
+                items: [(null, 'All departments'), for (final x in departments) (x.id, x.name)],
+                onChanged: (v) => set(d.copyWith(departmentId: () => v)),
               ),
             ),
           ),
@@ -586,9 +601,9 @@ class _UploadRowTileState extends ConsumerState<_UploadRowTile> {
             Container(
               margin: const EdgeInsets.fromLTRB(56, 0, 10, 10),
               padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
+              decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
                 color: tokens.surf2,
-                border: Border.all(color: tokens.line),
+                border: context.ui.cardBorder(tokens.line),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -634,6 +649,15 @@ class _UploadRowTileState extends ConsumerState<_UploadRowTile> {
                             folderDefault: _folderRetentionLabel(widget.folders, row.folderId),
                           ),
                           onChanged: locked ? null : (v) => notifier.updateField(row.localId, retentionClassId: () => v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 230,
+                        child: _CompactSelect<int?>(
+                          label: 'Department',
+                          value: row.departmentId,
+                          items: [(null, 'All departments'), for (final x in ref.watch(departmentsListProvider).valueOrNull ?? const []) (x.id, x.name)],
+                          onChanged: locked ? null : (v) => notifier.updateField(row.localId, departmentId: () => v),
                         ),
                       ),
                       if (row.confidence != null)

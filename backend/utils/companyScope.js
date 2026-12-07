@@ -13,7 +13,7 @@ const COMPANY_TABLES = new Set([
   'access_requests', 'api_keys', 'capture_batches', 'departments', 'documents', 'document_acl',
   'document_share_links', 'document_types', 'document_versions', 'document_workflow_instances', 'folders',
   'groups', 'record_indexes', 'report_templates', 'retention_classes', 'roles', 'users', 'watermark_templates',
-  'workflows', 'workflow_approvals', 'workflow_steps',
+  'workflows', 'workflow_approvals', 'workflow_steps', 'crm_clients', 'document_comments',
 ]);
 
 /**
@@ -43,7 +43,7 @@ async function firstForeignReference(companyId, refs) {
 
 const LABELS = {
   folders: 'folder', document_types: 'document type', departments: 'department', retention_classes: 'retention class',
-  documents: 'record', roles: 'role', users: 'user', workflows: 'workflow', groups: 'group',
+  documents: 'record', roles: 'role', users: 'user', workflows: 'workflow', groups: 'group', crm_clients: 'client',
 };
 
 /** "Unknown retention class" etc. for the table firstForeignReference() named. */

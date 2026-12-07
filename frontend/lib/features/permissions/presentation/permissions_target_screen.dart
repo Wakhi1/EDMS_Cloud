@@ -5,9 +5,11 @@ import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/acl_entry_row.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/result_dialog.dart';
+import '../../../core/widgets/stat_grid.dart';
 import '../../document_viewer/providers/viewer_providers.dart';
 import '../../repository/providers/repository_providers.dart';
 import '../providers/permissions_providers.dart';
@@ -59,7 +61,7 @@ class PermissionsTargetScreen extends ConsumerWidget {
     final title = docAsync?.valueOrNull?.title ?? folderName ?? '${targetType[0].toUpperCase()}${targetType.substring(1)} #$targetId';
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -98,10 +100,34 @@ class PermissionsTargetScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    StatGrid(
+                      items: [
+                        StatItem(Icons.key_outlined, 'Own grants', '${acl.own.length}'),
+                        StatItem(Icons.account_tree_outlined, 'Inherited', '${acl.inherited.length}'),
+                        StatItem(Icons.person_outline, 'Users', '${[...acl.own, ...acl.inherited].where((e) => e.principalType == 'user').map((e) => e.principalId).toSet().length}'),
+                        StatItem(Icons.groups_outlined, 'Groups', '${[...acl.own, ...acl.inherited].where((e) => e.principalType == 'group').map((e) => e.principalId).toSet().length}'),
+                        StatItem(
+                          Icons.file_download_off_outlined,
+                          'No-download grants',
+                          '${acl.own.where((e) => !describeGrant(e.permissionLevel, e.capabilities).contains('Download')).length}',
+                          color: tokens.warn,
+                        ),
+                        StatItem(
+                          Icons.public_outlined,
+                          'Default',
+                          acl.own.isEmpty && acl.inherited.isEmpty ? 'Open' : 'Restricted',
+                          color: acl.own.isEmpty && acl.inherited.isEmpty ? tokens.ok : tokens.acc,
+                          tooltip: 'With no grants, everyone whose role can open the Repository sees it',
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
                     Row(
                       children: [
                         Text('OWN ACCESS', style: Theme.of(context).textTheme.labelSmall),
                         const Spacer(),
+                        const CollectionViewToggle(page: 'acl'),
+                        const SizedBox(width: 8),
                         OutlinedButton(
                           onPressed: () => _requestAccess(context, ref, id: id),
                           child: const Text('Request access'),
@@ -109,9 +135,9 @@ class PermissionsTargetScreen extends ConsumerWidget {
                         const SizedBox(width: 8),
                         ElevatedButton(
                           onPressed: () async {
-                            final result = await showDialog<({String principalType, int principalId, String permissionLevel})>(
+                            final result = await showDialog<GrantResult>(
                               context: context,
-                              builder: (_) => const GrantAccessDialog(),
+                              builder: (_) => GrantAccessDialog(targetType: targetType),
                             );
                             if (result == null) return;
                             try {
@@ -121,6 +147,7 @@ class PermissionsTargetScreen extends ConsumerWidget {
                                     principalType: result.principalType,
                                     principalId: result.principalId,
                                     permissionLevel: result.permissionLevel,
+                                    capabilities: result.capabilities,
                                   );
                               ref.invalidate(aclProvider((targetType, targetId)));
                               if (context.mounted) {
@@ -138,16 +165,16 @@ class PermissionsTargetScreen extends ConsumerWidget {
                     if (acl.own.isEmpty)
                       const EmptyState(message: 'No access grants on this record.')
                     else
-                      for (final entry in acl.own) _AclRow(entry: entry, targetType: targetType, targetId: targetId, revocable: true),
+                      _AclCollection(entries: acl.own, targetType: targetType, targetId: targetId, revocable: true),
                     if (targetType == 'document' && acl.inherited.isNotEmpty) ...[
                       const SizedBox(height: 22),
                       Text('INHERITED FROM FOLDER', style: Theme.of(context).textTheme.labelSmall),
                       Text(
-                        'Managed from the folder\'s own access screen — not revocable here.',
+                        'Managed from the folder\'s own access screen — not revocable here. A grant on this record for the same person replaces these.',
                         style: TextStyle(fontSize: 11.5, color: tokens.ink2),
                       ),
                       const SizedBox(height: 8),
-                      for (final entry in acl.inherited) _AclRow(entry: entry, targetType: targetType, targetId: targetId, revocable: false),
+                      _AclCollection(entries: acl.inherited, targetType: targetType, targetId: targetId, revocable: false),
                     ],
                   ],
                 ),
@@ -156,6 +183,46 @@ class PermissionsTargetScreen extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _AclCollection extends ConsumerWidget {
+  const _AclCollection({required this.entries, required this.targetType, required this.targetId, required this.revocable});
+
+  final List<AclEntryRow> entries;
+  final String targetType;
+  final String targetId;
+  final bool revocable;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (ref.watch(collectionViewProvider('acl')) == CollectionView.table) {
+      return Column(children: [for (final e in entries) _AclRow(entry: e, targetType: targetType, targetId: targetId, revocable: revocable)]);
+    }
+    final tokens = context.tokens;
+    return EntityGrid(
+      shrinkWrap: true,
+      tileHeight: 132,
+      children: [
+        for (final e in entries)
+          EntityCard(
+            leading: Icon(e.principalType == 'group' ? Icons.groups_outlined : Icons.person_outline, color: tokens.accD),
+            title: e.principalName ?? '#${e.principalId}',
+            subtitle: e.principalType == 'group' ? 'Group' : 'User',
+            accent: e.permissionLevel == 'custom' ? tokens.warn : tokens.acc,
+            badges: [TagChip(e.permissionLevel == 'full_control' ? 'Full control' : e.permissionLevel, color: tokens.acc)],
+            facts: [('Allows', describeGrant(e.permissionLevel, e.capabilities))],
+            actions: [
+              if (revocable)
+                IconButton(
+                  tooltip: 'Revoke',
+                  icon: Icon(Icons.remove_circle_outline, size: 18, color: tokens.bad),
+                  onPressed: () => _AclRow(entry: e, targetType: targetType, targetId: targetId, revocable: true)._revoke(context, ref),
+                ),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -206,7 +273,10 @@ class _AclRow extends ConsumerWidget {
                     Text('(${entry.principalType})', style: TextStyle(fontSize: 11, color: tokens.ink2)),
                   ],
                 ),
-                Text(entry.permissionLevel.replaceAll('_', ' '), style: TextStyle(fontSize: 11.5, color: tokens.ink2)),
+                Text(
+                  '${entry.permissionLevel.replaceAll('_', ' ')} — ${describeGrant(entry.permissionLevel, entry.capabilities)}',
+                  style: TextStyle(fontSize: 11.5, color: tokens.ink2),
+                ),
               ],
             ),
           ),

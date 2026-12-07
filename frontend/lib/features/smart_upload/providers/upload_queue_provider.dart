@@ -48,6 +48,7 @@ class UploadRow {
     this.memberNumber = '',
     this.classification = 'internal',
     this.retentionClassId,
+    this.departmentId,
     this.recordIndexId,
     this.recordNo,
     this.customFields = const [],
@@ -72,6 +73,9 @@ class UploadRow {
   /// Retention class chosen for this file; null = the destination folder's
   /// own retention class (the server applies it), if it has one.
   final int? retentionClassId;
+
+  /// Department the record belongs to; null = all departments.
+  final int? departmentId;
 
   /// The admin-issued index the user picked from GET /available for this
   /// row's [documentTypeId] — required to commit. Cleared whenever
@@ -119,6 +123,7 @@ class UploadRow {
     String? memberNumber,
     String? classification,
     int? Function()? retentionClassId,
+    int? Function()? departmentId,
     int? Function()? recordIndexId,
     String? Function()? recordNo,
     List<({String label, String value})>? customFields,
@@ -140,6 +145,7 @@ class UploadRow {
       memberNumber: memberNumber ?? this.memberNumber,
       classification: classification ?? this.classification,
       retentionClassId: retentionClassId != null ? retentionClassId() : this.retentionClassId,
+      departmentId: departmentId != null ? departmentId() : this.departmentId,
       recordIndexId: recordIndexId != null ? recordIndexId() : this.recordIndexId,
       recordNo: recordNo != null ? recordNo() : this.recordNo,
       customFields: customFields ?? this.customFields,
@@ -152,7 +158,7 @@ class UploadRow {
 /// Values applied to every file added to the queue (and, on request, to the
 /// files already in it) so a batch is configured once, not file by file.
 class UploadDefaults {
-  const UploadDefaults({this.folderId, this.documentTypeId, this.classification = 'internal', this.retentionClassId});
+  const UploadDefaults({this.folderId, this.documentTypeId, this.classification = 'internal', this.retentionClassId, this.departmentId});
 
   final int? folderId;
 
@@ -163,17 +169,22 @@ class UploadDefaults {
   /// null = each file takes its folder's retention class.
   final int? retentionClassId;
 
+  /// null = all departments.
+  final int? departmentId;
+
   UploadDefaults copyWith({
     int? Function()? folderId,
     int? Function()? documentTypeId,
     String? classification,
     int? Function()? retentionClassId,
+    int? Function()? departmentId,
   }) {
     return UploadDefaults(
       folderId: folderId != null ? folderId() : this.folderId,
       documentTypeId: documentTypeId != null ? documentTypeId() : this.documentTypeId,
       classification: classification ?? this.classification,
       retentionClassId: retentionClassId != null ? retentionClassId() : this.retentionClassId,
+      departmentId: departmentId != null ? departmentId() : this.departmentId,
     );
   }
 }
@@ -200,6 +211,7 @@ class UploadQueueNotifier extends Notifier<List<UploadRow>> {
           documentTypeId: defaults.documentTypeId,
           classification: defaults.classification,
           retentionClassId: defaults.retentionClassId,
+          departmentId: defaults.departmentId,
         ),
     ];
     state = [...state, ...newRows];
@@ -282,6 +294,9 @@ class UploadQueueNotifier extends Notifier<List<UploadRow>> {
         retentionClassId: overwrite
             ? () => d.retentionClassId
             : (d.retentionClassId != null && r.retentionClassId == null ? () => d.retentionClassId : null),
+        departmentId: overwrite
+            ? () => d.departmentId
+            : (d.departmentId != null && r.departmentId == null ? () => d.departmentId : null),
       );
     }
 
@@ -299,6 +314,7 @@ class UploadQueueNotifier extends Notifier<List<UploadRow>> {
     String? memberNumber,
     String? classification,
     int? Function()? retentionClassId,
+    int? Function()? departmentId,
   }) {
     _updateRow(
       localId,
@@ -309,6 +325,7 @@ class UploadQueueNotifier extends Notifier<List<UploadRow>> {
         memberNumber: memberNumber,
         classification: classification,
         retentionClassId: retentionClassId,
+        departmentId: departmentId,
         // An index belongs to exactly one type — changing the type
         // invalidates whatever was picked before.
         recordIndexId: documentTypeId != null ? () => null : null,
@@ -382,6 +399,7 @@ class UploadQueueNotifier extends Notifier<List<UploadRow>> {
             title: row.title.isEmpty ? row.fileName : row.title,
             documentTypeId: row.documentTypeId!,
             folderId: row.folderId!,
+            departmentId: row.departmentId,
             memberNumber: row.memberNumber.isEmpty ? null : row.memberNumber,
             classification: row.classification,
             retentionClassId: row.retentionClassId,

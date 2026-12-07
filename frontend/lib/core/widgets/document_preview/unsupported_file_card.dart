@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../theme/pspf_tokens.dart';
+import '../../theme/ui_config.dart';
 
 /// Professional fallback for a file type with no in-app preview (legacy
 /// binary .doc/.xls, or anything else) — a file-type card with its icon,
@@ -44,8 +45,8 @@ class UnsupportedFileCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.tokens;
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       padding: const EdgeInsets.all(28),
       alignment: Alignment.center,
       child: Column(

@@ -60,7 +60,7 @@ router.get('/', requireModuleAccess('indexing'), asyncHandler(async (req, res) =
 /** POST /api/record-indexes/generate — { documentTypeId, count } — bulk-creates fresh available rows. */
 router.post(
   '/generate',
-  requireModuleAccess('indexing', true),
+  requireModuleAccess('indexing', 'create'),
   [body('documentTypeId').isInt(), body('count').isInt({ min: 1, max: 500 })],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
@@ -85,7 +85,7 @@ router.post(
 /** POST /api/record-indexes — { documentTypeId, indexValue } — single manual add with an admin-chosen exact value. */
 router.post(
   '/',
-  requireModuleAccess('indexing', true),
+  requireModuleAccess('indexing', 'create'),
   [body('documentTypeId').isInt(), body('indexValue').trim().notEmpty()],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
@@ -131,7 +131,7 @@ router.put(
 );
 
 /** DELETE /api/record-indexes/:id — refuses if already used. */
-router.delete('/:id', requireModuleAccess('indexing', true), asyncHandler(async (req, res) => {
+router.delete('/:id', requireModuleAccess('indexing', 'delete'), asyncHandler(async (req, res) => {
   const [[row]] = await pool.query('SELECT id, status, index_value FROM record_indexes WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
   if (!row) return fail(res, 'Index not found', 404);
   if (row.status === 'used') return fail(res, 'Cannot delete an index already assigned to a record', 409);

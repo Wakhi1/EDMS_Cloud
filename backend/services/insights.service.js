@@ -293,7 +293,7 @@ function buildAttention({ my, workflow, gov, capture, team, kpi }) {
     add(my.oldestApprovalDays > STALLED_STEP_DAYS ? 'critical' : 'warning', `${plural(my.approvalsWaiting, 'approval')} waiting on you`,
       my.oldestApprovalDays ? `Oldest has waited ${plural(my.oldestApprovalDays, 'day')}` : 'Arrived today', '/approvals');
   }
-  if (my && my.rejected) add('warning', `${plural(my.rejected, 'record')} of yours rejected`, 'Review the comments and resubmit', '/repository');
+  if (my && my.rejected) add('warning', `${plural(my.rejected, 'record')} of yours rejected`, 'Review the comments and resubmit', '/repository?status=rejected');
   if (workflow) {
     const overSla = workflow.bottlenecks.reduce((s, b) => s + b.overSla, 0);
     if (overSla) add('critical', `${plural(overSla, 'approval')} past SLA`, `Slowest step: ${workflow.bottlenecks[0].step} (${workflow.bottlenecks[0].workflow})`, '/approvals');
@@ -307,16 +307,16 @@ function buildAttention({ my, workflow, gov, capture, team, kpi }) {
     if (gov.dueForDisposal30) add('info', `${plural(gov.dueForDisposal30, 'record')} due for disposal within 30 days`, 'Plan the disposal review', '/retention');
     const retention = gov.coverage.find((c) => c.key === 'retention');
     if (retention && retention.pct !== null && retention.pct < 80 && gov.liveRecords) {
-      add('warning', `${plural(gov.liveRecords - retention.count, 'record')} without a retention class`, `${retention.pct}% coverage — these will never be scheduled for disposal`, '/retention');
+      add('warning', `${plural(gov.liveRecords - retention.count, 'record')} without a retention class`, `${retention.pct}% coverage — these will never be scheduled for disposal`, '/repository?retention=none');
     }
-    if (gov.staleDrafts) add('info', `${plural(gov.staleDrafts, 'draft')} untouched for ${STALE_DRAFT_DAYS}+ days`, 'Finalise, route for approval or remove', '/repository');
+    if (gov.staleDrafts) add('info', `${plural(gov.staleDrafts, 'draft')} untouched for ${STALE_DRAFT_DAYS}+ days`, 'Finalise, route for approval or remove', '/repository?status=draft');
   }
   if (capture) {
     if (capture.connectorsInError.length) add('critical', `Capture connector error: ${capture.connectorsInError.join(', ')}`, 'Automated intake has stopped — check Integrations', '/integrations');
     if (capture.failed30) add('warning', `${plural(capture.failed30, 'captured file')} failed in the last 30 days`, `${capture.items30} files processed in total`, '/capture');
   }
   if (team) {
-    if (team.lockedAccounts) add('warning', `${plural(team.lockedAccounts, 'account')} locked`, 'Repeated failed sign-ins — verify and unlock', '/users');
+    if (team.lockedAccounts) add('warning', `${plural(team.lockedAccounts, 'account')} locked`, 'Repeated failed sign-ins — verify and unlock', '/people');
     if (team.accessDenials7 >= 5) add('info', `${team.accessDenials7} access denials this week`, 'Users may need their roles reviewed', '/audit');
   }
   if (kpi && kpi.daysSinceLastCapture !== null && kpi.daysSinceLastCapture > 30) {

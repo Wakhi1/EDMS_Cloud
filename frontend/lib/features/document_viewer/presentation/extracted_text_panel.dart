@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/api/api_exception.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../providers/viewer_providers.dart';
 
 /// Search-and-highlight over the document's OCR/extracted text — the
@@ -80,8 +81,8 @@ class _ExtractedTextPanelState extends ConsumerState<ExtractedTextPanel> {
 
     final ocrAsync = ref.watch(documentOcrTextProvider(widget.documentId));
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

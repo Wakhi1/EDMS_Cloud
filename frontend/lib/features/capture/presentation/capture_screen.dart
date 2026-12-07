@@ -4,20 +4,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../../core/access/access.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/auth/deployment_access_provider.dart';
 import '../../../core/models/capture_batch_row.dart';
 import '../../../core/models/capture_batch_summary.dart';
+import '../../../core/models/department_row.dart';
 import '../../../core/models/document_type_row.dart';
 import '../../../core/models/folder_row.dart';
 import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/utils/file_saver/file_saver.dart';
 import '../../../core/utils/format_bytes.dart';
 import '../../../core/utils/mime_type.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/status_chip.dart';
+import '../../departments/providers/departments_providers.dart';
 import '../../repository/providers/repository_providers.dart';
 import '../../scanning/scan_dialog.dart';
 import '../providers/capture_providers.dart';
@@ -73,7 +77,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  Future<({List<FolderRow> folders, List<DocumentTypeRow> types})?> _filingOptions() async {
+  Future<({List<FolderRow> folders, List<DocumentTypeRow> types, List<DepartmentRow> departments})?> _filingOptions() async {
     try {
       final folders = await ref.read(foldersProvider.future);
       final types = await ref.read(documentTypesProvider.future);
@@ -81,16 +85,18 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
         _snack('No repository folders exist yet — create one in Repository first.');
         return null;
       }
-      return (folders: folders, types: types);
+      // Roles without People access just get "All departments".
+      final departments = await ref.read(departmentsListProvider.future).catchError((_) => <DepartmentRow>[]);
+      return (folders: folders, types: types, departments: departments.where((d) => d.isActive).toList());
     } on ApiException catch (e) {
       _snack(e.message);
       return null;
     }
   }
 
-  Future<void> _upload(List<({List<int> bytes, String fileName, String mimeType})> files, {required String source, required int folderId, int? documentTypeId}) async {
+  Future<void> _upload(List<({List<int> bytes, String fileName, String mimeType})> files, {required String source, required int folderId, int? documentTypeId, int? departmentId}) async {
     try {
-      final outcome = await ref.read(captureBatchesApiProvider).upload(files: files, source: source, folderId: folderId, documentTypeId: documentTypeId);
+      final outcome = await ref.read(captureBatchesApiProvider).upload(files: files, source: source, folderId: folderId, documentTypeId: documentTypeId, departmentId: departmentId);
       _refresh();
       _snack('Batch ${outcome.batchNo}: ${outcome.succeeded} of ${outcome.total} captured');
     } on ApiException catch (e) {
@@ -101,10 +107,10 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
   Future<void> _newBatch() async {
     final options = await _filingOptions();
     if (options == null || !mounted) return;
-    final result = await NewBatchDialog.show(context, folders: options.folders, documentTypes: options.types);
+    final result = await NewBatchDialog.show(context, folders: options.folders, documentTypes: options.types, departments: options.departments);
     if (result == null) return;
     ref.read(_selectedChannelProvider.notifier).state = 'uploads';
-    await _upload(result.files, source: result.source, folderId: result.folderId, documentTypeId: result.documentTypeId);
+    await _upload(result.files, source: result.source, folderId: result.folderId, documentTypeId: result.documentTypeId, departmentId: result.departmentId);
   }
 
   /// Scan from this PC's scanner (NAPS2 scan bridge), choose where to file it, capture it.
@@ -113,7 +119,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
     if (scanned == null || !mounted) return;
     final options = await _filingOptions();
     if (options == null || !mounted) return;
-    final filing = await _FileScanDialog.show(context, fileName: scanned.fileName, folders: options.folders, types: options.types);
+    final filing = await _FileScanDialog.show(context, fileName: scanned.fileName, folders: options.folders, types: options.types, departments: options.departments);
     if (filing == null) return;
     ref.read(_selectedChannelProvider.notifier).state = 'network_scanner';
     await _upload(
@@ -121,6 +127,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       source: 'network_scanner',
       folderId: filing.folderId,
       documentTypeId: filing.documentTypeId,
+      departmentId: filing.departmentId,
     );
   }
 
@@ -191,7 +198,7 @@ class _CaptureScreenState extends ConsumerState<CaptureScreen> {
       onRefresh: () async => _refresh(),
       child: SingleChildScrollView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: EdgeInsets.fromLTRB(narrow ? 12 : 20, 16, narrow ? 12 : 20, 24),
+        padding: EdgeInsets.symmetric(horizontal: narrow ? 12 : context.ui.d('pagePaddingH'), vertical: context.ui.d('pagePaddingV')),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -487,10 +494,10 @@ class _ChannelPanelState extends ConsumerState<_ChannelPanel> {
     final tab = _tab.clamp(0, tabs.length - 1);
     final label = tabs[tab].$1;
 
-    return Container(
-      decoration: BoxDecoration(
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
         color: tokens.surf,
-        border: Border.all(color: tokens.line),
+        border: context.ui.cardBorder(tokens.line),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -628,6 +635,7 @@ class _CapturedFilesView extends ConsumerStatefulWidget {
 class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
   String? _status;
   String _q = '';
+  final _selected = <int>{};
   final _search = TextEditingController();
 
   @override
@@ -669,6 +677,32 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
     }
   }
 
+  /// Removes capture entries (admins: Capture "delete"). Optionally also
+  /// sends the records they filed to the recycle bin — never for
+  /// duplicates, which point at the original record.
+  Future<void> _deleteEntries(List<CapturedFile> files) async {
+    if (files.isEmpty) return;
+    final filed = files.where((f) => f.status == 'succeeded' && f.documentId != null && f.documentStatus != 'archived' && f.documentStatus != 'disposed').length;
+    final withRecord = await showDialog<bool>(
+      context: context,
+      builder: (_) => _DeleteEntriesDialog(count: files.length, label: files.length == 1 ? files.first.fileName : null, filedRecords: filed),
+    );
+    if (withRecord == null) return;
+    try {
+      final r = await ref.read(captureBatchesApiProvider).deleteItems([for (final f in files) f.id], withRecord: withRecord);
+      setState(_selected.clear);
+      ref.invalidate(capturedFilesProvider);
+      widget.onChanged();
+      _snack([
+        '${r.deleted} entr${r.deleted == 1 ? 'y' : 'ies'} deleted',
+        if (r.archived > 0) '${r.archived} record${r.archived == 1 ? '' : 's'} moved to the recycle bin',
+        if (r.skipped.isNotEmpty) '${r.skipped.length} skipped — no delete access to ${r.skipped.join(', ')}',
+      ].join(' · '));
+    } on ApiException catch (e) {
+      _snack(e.message);
+    }
+  }
+
   Future<void> _retry(CapturedFile f) async {
     try {
       await ref.read(captureBatchesApiProvider).requeueWatchedFolderFile('failed', f.fileName);
@@ -685,6 +719,9 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
     final async = ref.watch(capturedFilesProvider((source: widget.source, status: _status, q: _q)));
     final home = ref.watch(isHomeCompanyProvider);
     final narrow = MediaQuery.sizeOf(context).width < 820;
+    final canDelete = ref.watch(accessProvider).can('capture', 'delete');
+    final loaded = async.valueOrNull ?? const <CapturedFile>[];
+    _selected.retainAll({for (final f in loaded) f.id});
 
     final filters = Wrap(
       spacing: 8,
@@ -708,21 +745,49 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
                       icon: const Icon(Icons.close, size: 14),
                       onPressed: () {
                         _search.clear();
-                        setState(() => _q = '');
+                        setState(() {
+                          _q = '';
+                          _selected.clear();
+                        });
                       },
                     ),
             ),
-            onSubmitted: (v) => setState(() => _q = v.trim()),
+            onSubmitted: (v) => setState(() {
+              _q = v.trim();
+              _selected.clear();
+            }),
           ),
         ),
         for (final (value, text) in const [(null, 'All'), ('succeeded', 'Captured'), ('failed', 'Failed'), ('duplicate', 'Duplicates')])
           ChoiceChip(
             label: Text(text, style: const TextStyle(fontSize: 12)),
             selected: _status == value,
-            onSelected: (_) => setState(() => _status = value),
+            onSelected: (_) => setState(() {
+              _status = value;
+              _selected.clear();
+            }),
             visualDensity: VisualDensity.compact,
           ),
+        if (canDelete && _selected.isNotEmpty) ...[
+          const SizedBox(width: 4),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(backgroundColor: tokens.bad, visualDensity: VisualDensity.compact),
+            icon: const Icon(PhosphorIconsRegular.trash, size: 15),
+            label: Text('Delete ${_selected.length} selected'),
+            onPressed: () => _deleteEntries([for (final f in loaded) if (_selected.contains(f.id)) f]),
+          ),
+          TextButton(onPressed: () => setState(_selected.clear), child: const Text('Clear selection')),
+        ],
       ],
+    );
+
+    Widget check(CapturedFile f) => SizedBox(
+      width: 36,
+      child: Checkbox(
+        value: _selected.contains(f.id),
+        visualDensity: VisualDensity.compact,
+        onChanged: (v) => setState(() => v == true ? _selected.add(f.id) : _selected.remove(f.id)),
+      ),
     );
 
     return Column(
@@ -757,6 +822,7 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
                 if (v == 'download') _download(f);
                 if (v == 'archive') _archive(f);
                 if (v == 'retry') _retry(f);
+                if (v == 'delete') _deleteEntries([f]);
                 if (v == 'batch') showDialog(context: context, builder: (_) => BatchDetailDialog(batchId: f.batchId));
               },
               itemBuilder: (_) => [
@@ -768,6 +834,10 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
                 if (f.status == 'failed' && widget.source == 'watched_folder' && home) const PopupMenuItem(value: 'retry', child: Text('Retry capture')),
                 if (f.documentId != null && f.status == 'succeeded' && f.documentStatus != 'archived' && f.documentStatus != 'disposed')
                   const PopupMenuItem(value: 'archive', child: Text('Move record to recycle bin')),
+                if (canDelete) ...[
+                  const PopupMenuDivider(),
+                  PopupMenuItem(value: 'delete', child: Text('Delete entry…', style: TextStyle(color: tokens.bad))),
+                ],
               ],
             );
 
@@ -789,6 +859,7 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
                         ),
                         child: Row(
                           children: [
+                            if (canDelete) check(f),
                             Icon(_fileIcon(f.fileName), size: 20, color: tokens.accD),
                             const SizedBox(width: 10),
                             Expanded(
@@ -816,8 +887,8 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
             }
 
             TextStyle head = TextStyle(fontSize: 10.5, letterSpacing: 0.5, fontWeight: FontWeight.w700, color: tokens.ink2);
-            return Container(
-              decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+            return Container(clipBehavior: context.ui.cardClip, 
+              decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
               child: Column(
                 children: [
                   Container(
@@ -825,6 +896,16 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                     child: Row(
                       children: [
+                        if (canDelete)
+                          SizedBox(
+                            width: 36,
+                            child: Checkbox(
+                              tristate: true,
+                              visualDensity: VisualDensity.compact,
+                              value: _selected.isEmpty ? false : (_selected.length == files.length ? true : null),
+                              onChanged: (_) => setState(() => _selected.length == files.length ? _selected.clear() : _selected.addAll(files.map((f) => f.id))),
+                            ),
+                          ),
                         Expanded(flex: 5, child: Text('FILE', style: head)),
                         Expanded(flex: 4, child: Text('RECORD', style: head)),
                         Expanded(flex: 2, child: Text('STATUS', style: head)),
@@ -844,6 +925,7 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
                         ),
                         child: Row(
                           children: [
+                            if (canDelete) check(f),
                             Expanded(
                               flex: 5,
                               child: Row(
@@ -915,6 +997,66 @@ class _CapturedFilesViewState extends ConsumerState<_CapturedFilesView> {
               ),
             );
           },
+        ),
+      ],
+    );
+  }
+}
+
+class _DeleteEntriesDialog extends StatefulWidget {
+  const _DeleteEntriesDialog({required this.count, required this.filedRecords, this.label});
+
+  final int count;
+  final int filedRecords;
+  final String? label;
+
+  @override
+  State<_DeleteEntriesDialog> createState() => _DeleteEntriesDialogState();
+}
+
+class _DeleteEntriesDialogState extends State<_DeleteEntriesDialog> {
+  bool _withRecord = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.tokens;
+    final what = widget.label ?? '${widget.count} capture entries';
+    return AlertDialog(
+      title: Text('Delete $what?'),
+      content: SizedBox(
+        width: 440,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'The entr${widget.count == 1 ? 'y is' : 'ies are'} removed from the capture log and the batch totals are recalculated. '
+              'This is recorded in the audit trail.',
+              style: TextStyle(fontSize: 13, color: tokens.ink2),
+            ),
+            if (widget.filedRecords > 0) ...[
+              const SizedBox(height: 12),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                value: _withRecord,
+                onChanged: (v) => setState(() => _withRecord = v ?? false),
+                controlAffinity: ListTileControlAffinity.leading,
+                title: Text('Also move the ${widget.filedRecords == 1 ? 'record it filed' : '${widget.filedRecords} records they filed'} to the recycle bin'),
+                subtitle: const Text('Archived, not erased — restorable from the Repository\'s recycle bin. Duplicates never remove the original record.'),
+              ),
+            ] else ...[
+              const SizedBox(height: 10),
+              Text('Records are kept — only the log entr${widget.count == 1 ? 'y goes' : 'ies go'}.', style: TextStyle(fontSize: 12, color: tokens.ink3)),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: tokens.bad),
+          onPressed: () => Navigator.pop(context, _withRecord),
+          child: Text(widget.count == 1 ? 'Delete entry' : 'Delete ${widget.count} entries'),
         ),
       ],
     );
@@ -1084,8 +1226,8 @@ class _ServerFolderViewState extends ConsumerState<_ServerFolderView> {
                 ),
               )
             else
-              Container(
-                decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+              Container(clipBehavior: context.ui.cardClip, 
+                decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
                 child: Column(
                   children: [
                     for (var i = 0; i < files.length; i++)
@@ -1162,8 +1304,8 @@ class _BatchesView extends ConsumerWidget {
             child: Center(child: Text('No batches from this channel yet.', style: TextStyle(color: tokens.ink2))),
           );
         }
-        return Container(
-          decoration: BoxDecoration(border: Border.all(color: tokens.line)),
+        return Container(clipBehavior: context.ui.cardClip, 
+          decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
           child: Column(
             children: [
               for (var i = 0; i < batches.length; i++)
@@ -1214,21 +1356,23 @@ class _BatchesView extends ConsumerWidget {
 // ---------------------------------------------------------------------------
 
 class _FileScanDialog extends StatefulWidget {
-  const _FileScanDialog({required this.fileName, required this.folders, required this.types});
+  const _FileScanDialog({required this.fileName, required this.folders, required this.types, this.departments = const []});
 
   final String fileName;
   final List<FolderRow> folders;
   final List<DocumentTypeRow> types;
+  final List<DepartmentRow> departments;
 
-  static Future<({int folderId, int? documentTypeId})?> show(
+  static Future<({int folderId, int? documentTypeId, int? departmentId})?> show(
     BuildContext context, {
     required String fileName,
     required List<FolderRow> folders,
     required List<DocumentTypeRow> types,
+    List<DepartmentRow> departments = const [],
   }) {
     return showDialog(
       context: context,
-      builder: (_) => _FileScanDialog(fileName: fileName, folders: folders, types: types),
+      builder: (_) => _FileScanDialog(fileName: fileName, folders: folders, types: types, departments: departments),
     );
   }
 
@@ -1239,6 +1383,7 @@ class _FileScanDialog extends StatefulWidget {
 class _FileScanDialogState extends State<_FileScanDialog> {
   late int _folderId = widget.folders.first.id;
   int? _typeId;
+  int? _departmentId;
 
   @override
   Widget build(BuildContext context) {
@@ -1278,6 +1423,17 @@ class _FileScanDialogState extends State<_FileScanDialog> {
               ],
               onChanged: (v) => setState(() => _typeId = v),
             ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int?>(
+              initialValue: _departmentId,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Department', isDense: true, helperText: '"All departments" makes the records visible to every department'),
+              items: [
+                const DropdownMenuItem(value: null, child: Text('All departments')),
+                for (final d in widget.departments) DropdownMenuItem(value: d.id, child: Text(d.name, overflow: TextOverflow.ellipsis)),
+              ],
+              onChanged: (v) => setState(() => _departmentId = v),
+            ),
             const SizedBox(height: 8),
             Text(
               'The scan is registered right away — encrypted, made searchable and given the next record number for its type.',
@@ -1288,7 +1444,7 @@ class _FileScanDialogState extends State<_FileScanDialog> {
       ),
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
-        FilledButton(onPressed: () => Navigator.of(context).pop((folderId: _folderId, documentTypeId: _typeId)), child: const Text('Capture')),
+        FilledButton(onPressed: () => Navigator.of(context).pop((folderId: _folderId, documentTypeId: _typeId, departmentId: _departmentId)), child: const Text('Capture')),
       ],
     );
   }

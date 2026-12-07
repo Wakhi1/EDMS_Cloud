@@ -18,13 +18,19 @@ const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middleware/auth.middleware');
 const { requireModuleAccess, allowRoles } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
+const access = require('../services/access.service');
+
+const DATA_SCOPES = ['own', 'department', 'company'];
+const CONFIG_SCOPES = ['none', 'own_department', 'company'];
 
 const router = express.Router();
 router.use(authenticate);
 
 /** GET /api/roles */
 router.get('/', requireModuleAccess('users'), asyncHandler(async (req, res) => {
-  const [rows] = await pool.query('SELECT id, name, description, mfa_required, is_system_role FROM roles WHERE company_id = ? ORDER BY name', [req.user.companyId]);
+  const [rows] = await pool.query(`SELECT r.id, r.name, r.description, r.mfa_required, r.is_system_role, r.data_scope, r.config_scope,
+            (SELECT COUNT(*) FROM users u WHERE u.role_id = r.id) AS user_count
+       FROM roles r WHERE r.company_id = ? ORDER BY r.name`, [req.user.companyId]);
   return ok(res, rows);
 }));
 
@@ -32,18 +38,22 @@ router.get('/', requireModuleAccess('users'), asyncHandler(async (req, res) => {
 router.post(
   '/',
   allowRoles('System Administrator'),
-  [body('name').trim().notEmpty()],
+  [
+    body('name').trim().notEmpty(),
+    body('dataScope').optional().isIn(DATA_SCOPES),
+    body('configScope').optional().isIn(CONFIG_SCOPES),
+  ],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
 
-    const { name, description, mfaRequired } = req.body;
+    const { name, description, mfaRequired, dataScope, configScope } = req.body;
     const [existing] = await pool.query('SELECT id FROM roles WHERE company_id = ? AND name = ?', [req.user.companyId, name]);
     if (existing.length) return fail(res, 'A role with this name already exists', 409);
 
     const [result] = await pool.query(
-      'INSERT INTO roles (company_id, name, description, mfa_required, is_system_role) VALUES (?, ?, ?, ?, 0)',
-      [req.user.companyId, name, description || null, mfaRequired ? 1 : 0]
+      'INSERT INTO roles (company_id, name, description, mfa_required, is_system_role, data_scope, config_scope) VALUES (?, ?, ?, ?, 0, ?, ?)',
+      [req.user.companyId, name, description || null, mfaRequired ? 1 : 0, dataScope || 'company', configScope || 'none']
     );
     await logAudit({ userId: req.user.id, companyId: req.user.companyId, action: 'Create', recordType: 'role', recordId: result.insertId, detail: name, ip: req.ip });
     return ok(res, { id: result.insertId }, 'Role created', 201);
@@ -54,7 +64,11 @@ router.post(
 router.put(
   '/:id',
   allowRoles('System Administrator'),
-  [body('name').optional().trim().notEmpty()],
+  [
+    body('name').optional().trim().notEmpty(),
+    body('dataScope').optional().isIn(DATA_SCOPES),
+    body('configScope').optional().isIn(CONFIG_SCOPES),
+  ],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
@@ -62,15 +76,19 @@ router.put(
     const [[role]] = await pool.query('SELECT id FROM roles WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
     if (!role) return fail(res, 'Role not found', 404);
 
-    const { name, description, mfaRequired } = req.body;
+    const { name, description, mfaRequired, dataScope, configScope } = req.body;
     await pool.query(
       `UPDATE roles SET
          name = COALESCE(?, name),
          description = COALESCE(?, description),
-         mfa_required = COALESCE(?, mfa_required)
+         mfa_required = COALESCE(?, mfa_required),
+         data_scope = COALESCE(?, data_scope),
+         config_scope = COALESCE(?, config_scope)
        WHERE id = ?`,
-      [name || null, description !== undefined ? description : null, mfaRequired !== undefined ? (mfaRequired ? 1 : 0) : null, req.params.id]
+      [name || null, description !== undefined ? description : null, mfaRequired !== undefined ? (mfaRequired ? 1 : 0) : null,
+       dataScope || null, configScope || null, req.params.id]
     );
+    access.invalidateAccess();
     await logAudit({ userId: req.user.id, companyId: req.user.companyId, action: 'Edit', recordType: 'role', recordId: req.params.id, ip: req.ip });
     return ok(res, null, 'Role updated');
   })

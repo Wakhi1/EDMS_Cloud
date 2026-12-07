@@ -16,7 +16,8 @@ const { pool } = require('../config/db');
 const { ok, fail } = require('../utils/apiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middleware/auth.middleware');
-const { requireModuleAccess } = require('../middleware/rbac.middleware');
+const { requireModuleAccess, requireFeature } = require('../middleware/rbac.middleware');
+const access = require('../services/access.service');
 const { logAudit } = require('../services/audit.service');
 const aclService = require('../services/acl.service');
 const { envelopeDecryptFile } = require('../services/crypto.service');
@@ -53,6 +54,7 @@ router.get('/', authenticate, requireModuleAccess('repository'), asyncHandler(as
 router.post(
   '/',
   authenticate,
+  requireFeature('sharing'),
   requireModuleAccess('repository', true),
   [body('documentId').isInt(), body('expiresInHours').isInt({ min: 1, max: 24 * 90 })],
   asyncHandler(async (req, res) => {
@@ -63,8 +65,8 @@ router.post(
     const [[doc]] = await pool.query('SELECT id, record_no, status FROM documents WHERE id = ?', [documentId]);
     if (!doc) return fail(res, 'Record not found', 404);
     if (doc.status === 'archived' || doc.status === 'disposed') return fail(res, 'Cannot share a record that is archived or disposed', 409);
-    if (!await aclService.hasAccess(req.user.id, req.user.role, 'document', doc.id, 'edit')) {
-      return fail(res, 'You do not have access to this record', 403);
+    if (!(await aclService.effectiveCapabilities(req.user, doc.id)).includes('share')) {
+      return fail(res, 'You are not permitted to share this record', 403);
     }
 
     const token = makeToken();
@@ -81,7 +83,7 @@ router.post(
 );
 
 /** DELETE /api/sharing/:id — revoke a link early. */
-router.delete('/:id', authenticate, requireModuleAccess('repository', true), asyncHandler(async (req, res) => {
+router.delete('/:id', authenticate, requireFeature('sharing'), requireModuleAccess('repository', true), asyncHandler(async (req, res) => {
   const [[link]] = await pool.query('SELECT id, document_id, revoked_at FROM document_share_links WHERE id = ?', [req.params.id]);
   if (!link) return fail(res, 'Share link not found', 404);
   if (link.revoked_at) return fail(res, 'Link is already revoked', 409);
@@ -105,6 +107,8 @@ async function loadValidLink(token) {
   if (link.revoked_at) return { link: null, reason: 'revoked' };
   if (new Date(link.expires_at).getTime() < Date.now()) return { link: null, reason: 'expired' };
   if (link.status === 'archived' || link.status === 'disposed') return { link: null, reason: 'unavailable' };
+  // Sharing turned off for the company stops every existing link too.
+  if (!await access.isModuleEnabled(link.company_id, 'sharing')) return { link: null, reason: 'unavailable' };
   return { link, reason: null };
 }
 

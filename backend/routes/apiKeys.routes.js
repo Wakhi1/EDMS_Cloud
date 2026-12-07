@@ -52,7 +52,7 @@ async function validFolderId(raw, companyId) {
  * against the *creating admin's own account*: it acts as them for
  * createdBy/audit purposes on every upload it authorises.
  */
-router.post('/', requireModuleAccess('integrations', true), [body('name').trim().notEmpty()], asyncHandler(async (req, res) => {
+router.post('/', requireModuleAccess('integrations', 'create'), [body('name').trim().notEmpty()], asyncHandler(async (req, res) => {
   const errors = validationResult(req);
   if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
 
@@ -84,7 +84,7 @@ router.put('/:id', requireModuleAccess('integrations', true), asyncHandler(async
 }));
 
 /** DELETE /api/api-keys/:id — revoke (never a hard delete, for audit history). */
-router.delete('/:id', requireModuleAccess('integrations', true), asyncHandler(async (req, res) => {
+router.delete('/:id', requireModuleAccess('integrations', 'delete'), asyncHandler(async (req, res) => {
   const [[key]] = await pool.query('SELECT id, name FROM api_keys WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
   if (!key) return fail(res, 'API key not found', 404);
 

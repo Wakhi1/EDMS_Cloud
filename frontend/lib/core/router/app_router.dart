@@ -8,7 +8,7 @@ import '../../features/backup/presentation/backup_screen.dart';
 import '../../features/bootstrap/presentation/bootstrap_screen.dart';
 import '../../features/capture/presentation/capture_screen.dart';
 import '../../features/dashboard/presentation/dashboard_screen.dart';
-import '../../features/departments/presentation/departments_screen.dart';
+import '../../features/clients/clients_screen.dart';
 import '../../features/document_viewer/presentation/viewer_screen.dart';
 import '../../features/integrations/presentation/integrations_screen.dart';
 import '../../features/license_activation/presentation/license_activation_screen.dart';
@@ -25,7 +25,7 @@ import '../../features/settings/presentation/settings_screen.dart';
 import '../../features/sharing/presentation/share_view_screen.dart';
 import '../../features/sharing/presentation/sharing_screen.dart';
 import '../../features/smart_upload/presentation/smart_upload_screen.dart';
-import '../../features/users/presentation/users_screen.dart';
+import '../../features/people/people_screen.dart';
 import '../../features/versions/presentation/versions_screen.dart';
 import '../../features/workflow_designer/presentation/workflow_designer_screen.dart';
 import '../auth/auth_providers.dart';
@@ -119,7 +119,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
         builder: (context, state, child) => ResponsiveScaffold(child: child),
         routes: [
           GoRoute(path: RoutePaths.dashboard, builder: (context, state) => const DashboardScreen()),
-          GoRoute(path: RoutePaths.repository, builder: (context, state) => const RepositoryScreen()),
+          GoRoute(path: RoutePaths.repository, builder: (context, state) => RepositoryScreen(query: state.uri.queryParameters)),
           GoRoute(
             path: RoutePaths.viewer,
             builder: (context, state) => ViewerScreen(documentId: state.pathParameters['documentId']!),
@@ -138,7 +138,10 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: RoutePaths.retention, builder: (context, state) => const RetentionScreen()),
           GoRoute(path: RoutePaths.reports, builder: (context, state) => const ReportsScreen()),
           GoRoute(path: RoutePaths.notifications, builder: (context, state) => const NotificationsScreen()),
-          GoRoute(path: RoutePaths.users, builder: (context, state) => const UsersScreen()),
+          // Users & Groups and Departments are one module now (People & Organisation).
+          GoRoute(path: '/people', builder: (context, state) => PeopleScreen(initialTab: peopleTabFor(state))),
+          GoRoute(path: RoutePaths.users, redirect: (context, state) => '/people?tab=users'),
+          GoRoute(path: '/clients', builder: (context, state) => const ClientsScreen()),
           GoRoute(path: RoutePaths.permissions, builder: (context, state) => const PermissionsHomeScreen()),
           GoRoute(
             path: RoutePaths.permissionsDetail,
@@ -150,7 +153,7 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: RoutePaths.capture, builder: (context, state) => const CaptureScreen()),
           GoRoute(path: RoutePaths.integrations, builder: (context, state) => const IntegrationsScreen()),
           GoRoute(path: RoutePaths.security, builder: (context, state) => const SecurityScreen()),
-          GoRoute(path: RoutePaths.departments, builder: (context, state) => const DepartmentsScreen()),
+          GoRoute(path: RoutePaths.departments, redirect: (context, state) => '/people?tab=departments'),
           GoRoute(path: RoutePaths.settings, builder: (context, state) => const SettingsScreen()),
           GoRoute(path: RoutePaths.backup, builder: (context, state) => const BackupScreen()),
           GoRoute(path: RoutePaths.accessDenied, builder: (context, state) => const AccessDeniedScreen()),

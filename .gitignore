@@ -5,3 +5,9 @@ Thumbs.db
 
 # Initial admin passwords generated with a clean database — never commit
 database/*.ADMIN-PASSWORD.txt
+
+# Built deployment bundles
+/release/
+
+# Dumps of live customer databases (real users, sessions, OTP codes) â€” never commit
+database/mtn_edms.sql

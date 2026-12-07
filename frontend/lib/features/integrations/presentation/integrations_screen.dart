@@ -2,12 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
+import '../../../core/widgets/stat_grid.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/api/resources/api_keys_api.dart';
 import '../../../core/models/integration_row.dart';
 import '../../../core/models/storage_provider_ids.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/result_dialog.dart';
@@ -84,7 +86,7 @@ class IntegrationsScreen extends ConsumerWidget {
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 16),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -94,13 +96,29 @@ class IntegrationsScreen extends ConsumerWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Integrations', style: Theme.of(context).textTheme.titleMedium),
-                    Text('Administration / Integrations — storage, capture, sign-in and messaging', style: TextStyle(fontSize: 11, color: tokens.ink3)),
+                    Text('Integrations', style: Theme.of(context).textTheme.titleLarge),
+                    Text('Storage, capture, sign-in and messaging', style: TextStyle(fontSize: 12, color: tokens.ink2)),
                   ],
                 ),
               ),
               OutlinedButton.icon(onPressed: () => _create(context, ref), icon: const Icon(Icons.add, size: 16), label: const Text('Add integration')),
             ],
+          ),
+          const SizedBox(height: 12),
+          Builder(
+            builder: (context) {
+              final rows = integrationsAsync.valueOrNull;
+              int of(String s) => rows?.where((r) => r.status == s).length ?? 0;
+              return StatGrid(
+                items: [
+                  StatItem(Icons.extension_outlined, 'Integrations', rows == null ? '…' : '${rows.length}'),
+                  StatItem(Icons.check_circle_outline, 'Connected', '${of('active') + of('connected')}', color: tokens.ok),
+                  StatItem(Icons.pause_circle_outline, 'Disabled', '${of('disabled') + of('inactive')}', color: tokens.ink3),
+                  StatItem(Icons.error_outline, 'Errors', '${of('error')}', color: of('error') > 0 ? tokens.bad : null),
+                  StatItem(Icons.cloud_outlined, 'Active storage', ref.watch(storageLocationProvider).valueOrNull ?? '—'),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 12),
           Expanded(
@@ -167,9 +185,9 @@ class _IntegrationList extends ConsumerWidget {
       _ => tokens.ink3,
     };
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+        border: context.ui.cardBorder(tokens.line),
         color: tokens.surf,
       ),
       child: ListView(
@@ -366,9 +384,9 @@ class _IntegrationDetailState extends ConsumerState<_IntegrationDetail> {
       ),
     );
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+        border: context.ui.cardBorder(tokens.line),
         color: tokens.surf,
       ),
       child: Column(
@@ -697,9 +715,9 @@ class _ApiKeysCardState extends ConsumerState<_ApiKeysCard> {
     // Keeps the folder list loaded for the destination pickers above.
     ref.watch(foldersProvider);
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+        border: context.ui.cardBorder(tokens.line),
         color: tokens.surf,
       ),
       padding: const EdgeInsets.all(14),

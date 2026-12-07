@@ -6,6 +6,7 @@ import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/count_item.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/utils/file_saver/file_saver.dart';
 import '../../../core/utils/format_bytes.dart';
 import '../../../core/widgets/compact_controls.dart';
@@ -105,7 +106,7 @@ class _ReportsScreenState extends ConsumerState<ReportsScreen> {
     final foldersAsync = ref.watch(foldersProvider);
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

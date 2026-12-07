@@ -22,6 +22,10 @@ class DocumentsApi {
     String? status,
     int? documentTypeId,
     int? captureBatchId,
+    String? retention,
+    int? clientId,
+    int? ownerId,
+    int? limit,
   }) async {
     final response = await _client.get(
       Endpoints.documents,
@@ -32,6 +36,10 @@ class DocumentsApi {
         if (status != null && status.isNotEmpty) 'status': status,
         'documentTypeId': ?documentTypeId,
         'captureBatchId': ?captureBatchId,
+        if (retention != null && retention.isNotEmpty) 'retention': retention,
+        'clientId': ?clientId,
+        'ownerId': ?ownerId,
+        'limit': ?limit,
       },
     );
     return _client.unwrapList(response, DocumentRecord.fromJson);
@@ -54,10 +62,13 @@ class DocumentsApi {
   /// one response (no range/streaming support server-side). [reason] is
   /// required by the backend when the document's classification is
   /// 'confidential' (else 400).
-  Future<({List<int> bytes, String? contentType, String? fileName})> content(int id, {String? reason}) async {
+  /// [download]: a save-to-disk copy, which needs the "download" capability
+  /// (preview only needs "preview" — a record can be viewable but not
+  /// downloadable).
+  Future<({List<int> bytes, String? contentType, String? fileName})> content(int id, {String? reason, bool download = false}) async {
     final response = await _client.get(
       Endpoints.documentContent('$id'),
-      queryParameters: {if (reason != null && reason.isNotEmpty) 'reason': reason},
+      queryParameters: {if (reason != null && reason.isNotEmpty) 'reason': reason, if (download) 'download': '1'},
       options: Options(responseType: ResponseType.bytes),
     );
     final contentType = response.headers.value('content-type');
@@ -148,6 +159,7 @@ class DocumentsApi {
   /// move between folders works — just a folderId-only call.
   Future<void> update(
     int id, {
+    bool clearRetentionClass = false,
     String? title,
     int? documentTypeId,
     int? folderId,
@@ -169,10 +181,44 @@ class DocumentsApi {
         'memberName': ?memberName,
         'classification': ?classification,
         'retentionClassId': ?retentionClassId,
+        if (clearRetentionClass) 'retentionClassId': null,
         'watermarkMode': ?watermarkMode,
       },
     );
     _client.unwrap(response, (_) => null);
+  }
+
+  /// POST /api/documents/bulk/link — files many records under a client
+  /// and/or department at once. Pass `clearClient` to unlink from any
+  /// client. Returns how many were updated and the record numbers skipped.
+  Future<({int updated, List<String> skipped})> bulkLink(List<int> documentIds, {int? clientId, bool clearClient = false, int? departmentId}) async {
+    final response = await _client.post(
+      '/api/documents/bulk/link',
+      data: {
+        'documentIds': documentIds,
+        if (clientId != null || clearClient) 'clientId': clientId,
+        'departmentId': ?departmentId,
+      },
+    );
+    return _client.unwrap(response, (data) {
+      final json = data as Map<String, dynamic>;
+      return (updated: (json['updated'] as num?)?.toInt() ?? 0, skipped: [for (final s in (json['skipped'] as List? ?? const [])) '$s']);
+    });
+  }
+
+  /// POST /api/documents/bulk/retention-class — assigns (or, with null,
+  /// removes) one retention class on many records in one request. Returns
+  /// how many were updated and the record numbers skipped (no edit access
+  /// or already disposed).
+  Future<({int updated, List<String> skipped})> setRetentionClass(List<int> documentIds, int? retentionClassId) async {
+    final response = await _client.post(
+      Endpoints.documentsBulkRetentionClass,
+      data: {'documentIds': documentIds, 'retentionClassId': retentionClassId},
+    );
+    return _client.unwrap(response, (data) {
+      final m = (data as Map?) ?? const {};
+      return (updated: (m['updated'] as num?)?.toInt() ?? 0, skipped: [for (final s in (m['skipped'] as List? ?? const [])) '$s']);
+    });
   }
 
   /// DELETE /api/documents/:id — soft-delete: archives the record (never a

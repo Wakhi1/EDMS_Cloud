@@ -13,7 +13,12 @@ router.use('/mfa', require('./mfa.routes'));
 router.use('/users', require('./users.routes'));
 router.use('/roles', require('./roles.routes'));
 router.use('/folders', require('./folders.routes'));
+// Comments sit under /documents/:id but have their own router (mounted
+// first, behind authentication) so documents.routes.js stays about records.
+router.use('/documents/:documentId/comments', require('../middleware/auth.middleware').authenticate, require('./comments.routes'));
 router.use('/documents', require('./documents.routes'));
+router.use('/clients', require('./clients.routes'));
+router.use('/people', require('./people.routes'));
 router.use('/document-types', require('./document-types.routes'));
 router.use('/record-indexes', require('./record-indexes.routes'));
 router.use('/versions', require('./versions.routes'));

@@ -8,6 +8,7 @@ import '../../../core/api/resources/integrations_api.dart';
 import '../../../core/models/document_type_row.dart';
 import '../../../core/models/folder_row.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/result_dialog.dart';
 import '../../repository/providers/repository_providers.dart';
 import 'import_from_storage_dialog.dart';
@@ -142,9 +143,9 @@ class _StorageExplorerState extends ConsumerState<StorageExplorer> {
       label: Text(label, style: const TextStyle(fontSize: 12)),
     );
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+        border: context.ui.cardBorder(tokens.line),
         color: tokens.surf,
       ),
       child: Column(

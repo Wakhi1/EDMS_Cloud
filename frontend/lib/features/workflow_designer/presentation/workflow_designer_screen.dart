@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/widgets/stat_grid.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/api/resources/workflow_api.dart';
@@ -9,6 +10,7 @@ import '../../../core/models/role_row.dart';
 import '../../../core/models/user_row.dart';
 import '../../../core/models/workflow_row.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/widgets/confirm_dialog.dart';
 import '../../../core/widgets/document_picker_dialog.dart';
 import '../../../core/widgets/empty_state.dart';
@@ -37,11 +39,23 @@ class WorkflowDesignerScreen extends ConsumerWidget {
     final form = _WorkflowForm(key: ValueKey(editingWorkflow?.id ?? 'new'), editing: editingWorkflow);
 
     return Padding(
-      padding: const EdgeInsets.all(18),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Administration / Workflow Designer', style: Theme.of(context).textTheme.titleMedium),
+          Text('Workflow Designer', style: Theme.of(context).textTheme.titleLarge),
+          Text('Approval routes: who decides, in what order, and which records start them automatically', style: TextStyle(fontSize: 12, color: context.tokens.ink2)),
+          const SizedBox(height: 12),
+          StatGrid(
+            items: [
+              StatItem(Icons.account_tree_outlined, 'Workflows', '${workflows.length}'),
+              StatItem(Icons.play_circle_outline, 'Active', '${workflows.where((w) => w.isActive).length}', color: context.tokens.ok),
+              StatItem(Icons.pause_circle_outline, 'Inactive', '${workflows.where((w) => !w.isActive).length}', color: context.tokens.ink3),
+              StatItem(Icons.format_list_numbered, 'Steps', '${workflows.fold<int>(0, (s, w) => s + w.steps.length)}'),
+              StatItem(Icons.bolt_outlined, 'Auto-start', '${workflows.where((w) => w.triggerDocTypeId != null || w.triggerFolderId != null).length}'),
+              StatItem(Icons.event_repeat_outlined, 'Scheduled', '${workflows.where((w) => w.scheduleEnabled).length}'),
+            ],
+          ),
           const SizedBox(height: 14),
           Expanded(
             child: wide
@@ -70,8 +84,8 @@ class _ExistingWorkflowsList extends ConsumerWidget {
     final textTheme = Theme.of(context).textTheme;
     final workflowsAsync = ref.watch(workflowsProvider);
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -460,8 +474,8 @@ class _WorkflowFormState extends ConsumerState<_WorkflowForm> {
     final roles = ref.watch(rolesProvider).valueOrNull ?? const <RoleRow>[];
     final users = ref.watch(usersListProvider).valueOrNull ?? const <UserRow>[];
 
-    return Container(
-      decoration: BoxDecoration(border: Border.all(color: tokens.line), color: tokens.surf),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,

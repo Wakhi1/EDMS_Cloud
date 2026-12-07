@@ -57,6 +57,7 @@ class Endpoints {
   // documents.routes.js
   static const documents = '/api/documents';
   static const documentsOcrPreview = '/api/documents/ocr-preview';
+  static const documentsBulkRetentionClass = '/api/documents/bulk/retention-class';
   static String documentById(String id) => '/api/documents/$id';
   static String documentContent(String id) => '/api/documents/$id/content';
   static String documentOcrText(String id) => '/api/documents/$id/ocr-text';
@@ -200,6 +201,8 @@ class Endpoints {
   // console anymore (see git history for routes/platform-admin/'s removal).
   static const licenseStatus = '/api/license/status';
   static const licenseActivate = '/api/license/activate';
+  static const licenseInstall = '/api/license/install';
+  static const licenseCheck = '/api/license/check';
 
   // branding.routes.js
   static const branding = '/api/branding';

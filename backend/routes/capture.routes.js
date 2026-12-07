@@ -98,7 +98,7 @@ router.get('/export.csv', requireModuleAccess('capture'), asyncHandler(async (re
  */
 router.post(
   '/upload',
-  requireModuleAccess('capture', true),
+  requireModuleAccess('capture', 'create'),
   upload.array('files', 50),
   asyncHandler(async (req, res) => {
     if (!req.files || req.files.length === 0) return fail(res, 'At least one file is required', 400);
@@ -107,6 +107,12 @@ router.post(
     const source = ['device_upload', 'network_scanner'].includes(req.body.source) ? req.body.source : 'manual_upload';
     const defaultFolderId = req.body.folderId ? Number(req.body.folderId) : undefined;
     const documentTypeId = req.body.documentTypeId ? Number(req.body.documentTypeId) : undefined;
+    // Empty / 'all' = the records belong to all departments.
+    const departmentId = req.body.departmentId && req.body.departmentId !== 'all' ? Number(req.body.departmentId) : undefined;
+    if (departmentId) {
+      const [[dept]] = await pool.query('SELECT id FROM departments WHERE id = ? AND company_id = ?', [departmentId, req.user.companyId]);
+      if (!dept) return fail(res, 'Unknown department', 422);
+    }
 
     let result;
     try {
@@ -115,6 +121,7 @@ router.post(
         files: req.files.map((f) => ({ fileName: f.originalname, buffer: f.buffer, mimeType: f.mimetype })),
         defaultFolderId,
         documentTypeId,
+        departmentId,
         createdBy: req.user.id,
         ip: req.ip,
       });
@@ -154,7 +161,7 @@ router.get('/', requireModuleAccess('capture'), asyncHandler(async (req, res) =>
  * file upload, no per-document linkage — kept alongside the real /upload
  * path for cases where there's genuinely nothing to upload.
  */
-router.post('/', requireModuleAccess('capture', true), asyncHandler(async (req, res) => {
+router.post('/', requireModuleAccess('capture', 'create'), asyncHandler(async (req, res) => {
   const { batchNo, source, pages, documents, successRate } = req.body;
   const [result] = await pool.query(
     `INSERT INTO capture_batches (company_id, batch_no, source, status, pages, documents, success_rate, created_by, started_at, completed_at)
@@ -216,6 +223,87 @@ router.get('/items', requireModuleAccess('capture'), asyncHandler(async (req, re
     sizeBytes: r.sizeBytes === null ? null : Number(r.sizeBytes),
     textChars: r.textChars === null ? null : Number(r.textChars),
   })));
+}));
+
+/**
+ * Removes capture log entries (and, when asked, sends the records they
+ * filed to the recycle bin). Duplicate and failed entries never touch a
+ * record: a duplicate points at the original record, which must stay.
+ * Batch totals are recomputed; a batch left with no entries is removed.
+ */
+async function deleteCaptureItems(req, ids, withRecord) {
+  const clean = [...new Set(ids.map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 500);
+  if (!clean.length) return { deleted: 0, archived: 0, skipped: [] };
+  const [items] = await pool.query(
+    `SELECT i.id, i.batch_id, i.status, i.document_id, i.source_file_name, d.record_no, d.status AS document_status
+     FROM capture_batch_items i LEFT JOIN documents d ON d.id = i.document_id
+     WHERE i.company_id = ? AND i.id IN (?)`,
+    [req.user.companyId, clean]
+  );
+  let archived = 0;
+  const skipped = [];
+  const batches = new Set();
+  for (const item of items) {
+    if (withRecord && item.status === 'succeeded' && item.document_id && !['archived', 'disposed'].includes(item.document_status)) {
+      // eslint-disable-next-line no-await-in-loop
+      const caps = await aclService.effectiveCapabilities(req.user, item.document_id);
+      if (!caps.includes('delete')) {
+        skipped.push(item.record_no || item.source_file_name);
+        continue; // keep the entry too, so the record stays traceable to its capture
+      }
+      // eslint-disable-next-line no-await-in-loop
+      await pool.query(`UPDATE documents SET status = 'archived' WHERE id = ?`, [item.document_id]);
+      // eslint-disable-next-line no-await-in-loop
+      await logAudit({ userId: req.user.id, action: 'Delete', recordType: 'document', recordId: item.document_id, detail: `${item.record_no} archived from Capture & Scan`, ip: req.ip });
+      archived += 1;
+    }
+    // eslint-disable-next-line no-await-in-loop
+    await pool.query('DELETE FROM capture_batch_items WHERE id = ?', [item.id]);
+    // eslint-disable-next-line no-await-in-loop
+    await logAudit({ userId: req.user.id, action: 'Delete', recordType: 'capture_item', recordId: item.id, detail: `Removed capture entry ${item.source_file_name}${item.record_no ? ` (${item.record_no})` : ''}`, ip: req.ip });
+    batches.add(item.batch_id);
+  }
+  for (const batchId of batches) {
+    // eslint-disable-next-line no-await-in-loop
+    const [[c]] = await pool.query(
+      `SELECT COUNT(*) AS total, SUM(i.status = 'succeeded') AS succeeded, COALESCE(SUM(CASE WHEN i.status = 'succeeded' THEN v.page_count END), 0) AS pages
+       FROM capture_batch_items i LEFT JOIN documents d ON d.id = i.document_id LEFT JOIN document_versions v ON v.id = d.current_version_id
+       WHERE i.batch_id = ?`,
+      [batchId]
+    );
+    const total = Number(c.total) || 0;
+    const succeeded = Number(c.succeeded) || 0;
+    if (total === 0) {
+      // eslint-disable-next-line no-await-in-loop
+      await pool.query('DELETE FROM capture_batches WHERE id = ? AND company_id = ?', [batchId, req.user.companyId]);
+    } else {
+      // eslint-disable-next-line no-await-in-loop
+      await pool.query('UPDATE capture_batches SET documents = ?, pages = ?, success_rate = ? WHERE id = ?', [succeeded, Number(c.pages) || 0, ((succeeded / total) * 100).toFixed(2), batchId]);
+    }
+  }
+  return { deleted: items.length - skipped.length, archived, skipped };
+}
+
+function deleteMessage(r) {
+  const parts = [`${r.deleted} entr${r.deleted === 1 ? 'y' : 'ies'} removed`];
+  if (r.archived) parts.push(`${r.archived} record${r.archived === 1 ? '' : 's'} moved to the recycle bin`);
+  if (r.skipped.length) parts.push(`${r.skipped.length} skipped (no delete access)`);
+  return parts.join(' · ');
+}
+
+/** POST /api/capture-batches/items/bulk-delete — { ids: [...], withRecord } */
+router.post('/items/bulk-delete', requireModuleAccess('capture', 'delete'), asyncHandler(async (req, res) => {
+  if (!Array.isArray(req.body?.ids) || !req.body.ids.length) return fail(res, 'Pick at least one entry', 400);
+  const result = await deleteCaptureItems(req, req.body.ids, req.body.withRecord === true);
+  return ok(res, result, deleteMessage(result));
+}));
+
+/** DELETE /api/capture-batches/items/:id?withRecord=1 — remove one capture entry. */
+router.delete('/items/:id', requireModuleAccess('capture', 'delete'), asyncHandler(async (req, res) => {
+  const result = await deleteCaptureItems(req, [req.params.id], ['1', 'true'].includes(String(req.query.withRecord)));
+  if (!result.deleted && !result.skipped.length) return fail(res, 'Entry not found', 404);
+  if (!result.deleted) return fail(res, 'You are not permitted to delete that record', 403);
+  return ok(res, result, deleteMessage(result));
 }));
 
 /** The intake connectors (watched folder, FTP, email) are shared, deployment-wide systems. */

@@ -4,7 +4,7 @@
  * hardcode magic strings.
  */
 module.exports = {
-  PERMISSION_LEVELS: ['view', 'comment', 'edit', 'approve', 'full_control'],
+  PERMISSION_LEVELS: ['view', 'comment', 'edit', 'approve', 'full_control', 'custom'],
   TARGET_TYPES: ['folder', 'document'],
   PRINCIPAL_TYPES: ['user', 'group'],
   DOCUMENT_STATUS: [

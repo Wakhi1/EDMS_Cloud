@@ -41,11 +41,14 @@ class CaptureBatchesApi {
     required String source,
     required int folderId,
     int? documentTypeId,
+    int? departmentId,
   }) async {
     final formData = FormData.fromMap({
       'source': source,
       'folderId': '$folderId',
       if (documentTypeId != null) 'documentTypeId': '$documentTypeId',
+      // No department = the records belong to all departments.
+      'departmentId': departmentId == null ? 'all' : '$departmentId',
       'files': [for (final f in files) MultipartFile.fromBytes(f.bytes, filename: f.fileName, contentType: DioMediaType.parse(f.mimeType))],
     });
     final response = await _client.post(Endpoints.captureBatchesUpload, data: formData);
@@ -115,6 +118,22 @@ class CaptureBatchesApi {
   Future<void> deleteWatchedFolderFile(String area, String name) async {
     final response = await _client.delete(Endpoints.watchedFolderFile(area, name));
     _client.unwrap(response, (_) => null);
+  }
+
+  /// POST /api/capture-batches/items/bulk-delete — removes capture entries
+  /// (admin: capture "delete"). [withRecord] also moves the records they
+  /// filed to the recycle bin (never for duplicates, which point at the
+  /// original record).
+  Future<({int deleted, int archived, List<String> skipped})> deleteItems(List<int> ids, {bool withRecord = false}) async {
+    final response = await _client.post('/api/capture-batches/items/bulk-delete', data: {'ids': ids, 'withRecord': withRecord});
+    return _client.unwrap(response, (data) {
+      final m = (data as Map?) ?? const {};
+      return (
+        deleted: (m['deleted'] as num?)?.toInt() ?? 0,
+        archived: (m['archived'] as num?)?.toInt() ?? 0,
+        skipped: [for (final s in (m['skipped'] as List? ?? const [])) '$s'],
+      );
+    });
   }
 
   Future<void> requeueWatchedFolderFile(String area, String name) async {

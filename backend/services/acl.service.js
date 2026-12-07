@@ -13,8 +13,38 @@
  * pre-enforcement behaviour.
  */
 const { pool } = require('../config/db');
+const access = require('./access.service');
 
-const LEVEL_RANK = { view: 1, comment: 2, edit: 3, approve: 4, full_control: 5 };
+const LEVEL_RANK = { view: 1, comment: 2, edit: 3, approve: 4, full_control: 5, custom: 0 };
+
+/**
+ * Granular abilities a grant can carry. A grant with an explicit
+ * `capabilities` list allows exactly those; an older grant (capabilities
+ * NULL) allows what its permission_level always implied.
+ */
+const CAPABILITIES = ['view', 'preview', 'download', 'print', 'comment', 'edit', 'upload_version', 'move', 'delete', 'share', 'approve', 'manage_access'];
+
+const LEVEL_CAPS = (() => {
+  const view = ['view', 'preview', 'download', 'print'];
+  const comment = [...view, 'comment'];
+  const edit = [...comment, 'edit', 'upload_version', 'move'];
+  const approve = [...edit, 'approve'];
+  const full = [...approve, 'delete', 'share', 'manage_access'];
+  return { view, comment, edit, approve, full_control: full, custom: [] };
+})();
+
+/** Old level names callers still pass map onto capabilities. */
+const NEED_ALIASES = { full_control: 'manage_access' };
+
+function rowCapabilities(row) {
+  if (row.capabilities) {
+    const caps = String(row.capabilities).split(',').map((c) => c.trim()).filter((c) => CAPABILITIES.includes(c));
+    // Anything granted implies seeing the record at all.
+    if (caps.length && !caps.includes('view')) caps.push('view');
+    return caps;
+  }
+  return LEVEL_CAPS[row.permission_level] || [];
+}
 
 async function groupIdsFor(userId) {
   const [rows] = await pool.query('SELECT group_id FROM group_members WHERE user_id = ?', [userId]);
@@ -78,20 +108,70 @@ async function inUsersCompany(userId, targetType, targetId) {
  * audits). Does NOT check role/module access — that's still
  * requireModuleAccess()'s job upstream of this.
  */
-async function hasAccess(userId, userRole, targetType, targetId, minLevel = 'view') {
-  if (!await inUsersCompany(userId, targetType, targetId)) return false;
-  if (userRole === 'System Administrator') return true;
+async function hasAccess(userId, userRole, targetType, targetId, need = 'view') {
+  const caps = await capabilitiesFor({ id: userId, role: userRole }, targetType, targetId);
+  return caps.includes(NEED_ALIASES[need] || need);
+}
+
+/**
+ * Every capability this user has on a folder/document, from the ACL alone
+ * (role module actions are combined in on top by effectiveCapabilities).
+ * Empty when the target is in another company or outside the user's data
+ * scope.
+ */
+async function capabilitiesFor(user, targetType, targetId) {
+  if (!await inUsersCompany(user.id, targetType, targetId)) return [];
+  if (user.role === 'System Administrator') return [...CAPABILITIES];
+
+  if (targetType === 'document') {
+    const [[doc]] = await pool.query('SELECT department_id, owner_id, created_by FROM documents WHERE id = ?', [targetId]);
+    if (!doc || !await access.inDataScope(user, doc)) return [];
+  }
 
   const rows = await applicableAclRows(targetType, targetId);
-  if (!rows.length) return true;
+  if (!rows.length) return [...CAPABILITIES];
 
-  const groupIds = await groupIdsFor(userId);
-  const minRank = LEVEL_RANK[minLevel];
-  return rows.some((r) => {
-    const isPrincipal = (r.principal_type === 'user' && r.principal_id === userId)
-      || (r.principal_type === 'group' && groupIds.includes(r.principal_id));
-    return isPrincipal && LEVEL_RANK[r.permission_level] >= minRank;
-  });
+  const groupIds = await groupIdsFor(user.id);
+  const mine = rows.filter((r) => (r.principal_type === 'user' && Number(r.principal_id) === Number(user.id))
+    || (r.principal_type === 'group' && groupIds.includes(r.principal_id)));
+  // The most specific grant wins: a grant on the document itself replaces
+  // whatever the user inherits from its folders, so a record can be locked
+  // down (e.g. view without download) inside a folder they fully control.
+  const own = mine.filter((r) => r.target_type === targetType && Number(r.target_id) === Number(targetId));
+  const caps = new Set();
+  for (const r of (own.length ? own : mine)) rowCapabilities(r).forEach((c) => caps.add(c));
+  return [...caps];
+}
+
+/**
+ * ACL capabilities narrowed by what the role may do in its modules and by
+ * the company's feature flags — the list the app uses to show or hide
+ * actions on a record. `user` needs id, role, roleId, companyId.
+ */
+async function effectiveCapabilities(user, documentId) {
+  const caps = new Set(await capabilitiesFor(user, 'document', documentId));
+  if (!caps.size) return [];
+  const [canEdit, canDelete, canExport, canCommentRole, commentsOn, sharingOn, canVersion, canPerm] = await Promise.all([
+    access.can(user, 'repository', 'edit'),
+    access.can(user, 'repository', 'delete'),
+    access.can(user, 'repository', 'export'),
+    access.can(user, 'comments', 'create'),
+    access.isModuleEnabled(user.companyId, 'comments'),
+    access.isModuleEnabled(user.companyId, 'sharing'),
+    access.can(user, 'versions', 'create'),
+    access.can(user, 'permissions', 'edit'),
+  ]);
+  const drop = (c, keep) => { if (!keep) caps.delete(c); };
+  drop('edit', canEdit);
+  drop('move', canEdit);
+  drop('delete', canDelete);
+  drop('download', canExport);
+  drop('print', canExport);
+  drop('comment', canCommentRole && commentsOn);
+  drop('share', canEdit && sharingOn);
+  drop('upload_version', canVersion);
+  drop('manage_access', canPerm);
+  return CAPABILITIES.filter((c) => caps.has(c));
 }
 
 /**
@@ -109,6 +189,14 @@ async function filterAccessible(userId, userRole, targetType, rows, idField = 'i
   const ownIds = new Set(own.map((r) => r.id));
   const inCompany = rows.filter((r) => ownIds.has(r[idField]));
   if (userRole === 'System Administrator') return inCompany;
+
+  if (targetType === 'document') {
+    // Bulk: a fixed handful of queries instead of several per row.
+    const [[u]] = await pool.query('SELECT id, company_id, role_id FROM users WHERE id = ?', [userId]);
+    if (!u) return [];
+    const allowedIds = await accessibleDocumentIds({ id: u.id, role: userRole, roleId: u.role_id, companyId: u.company_id });
+    return allowedIds ? inCompany.filter((r) => allowedIds.has(r[idField])) : inCompany;
+  }
 
   const allowed = await Promise.all(
     inCompany.map((row) => hasAccess(userId, userRole, targetType, row[idField], 'view'))
@@ -128,17 +216,24 @@ async function filterAccessible(userId, userRole, targetType, rows, idField = 'i
  */
 async function accessibleDocumentIds(user) {
   if (user.role === 'System Administrator') return null;
-  const [acl] = await pool.query(
-    'SELECT target_type, target_id, principal_type, principal_id, permission_level FROM document_acl WHERE company_id = ?',
-    [user.companyId]
-  );
-  if (!acl.length) return null;
+  const [[acl], scope] = await Promise.all([
+    pool.query(
+      'SELECT target_type, target_id, principal_type, principal_id, permission_level, capabilities FROM document_acl WHERE company_id = ?',
+      [user.companyId]
+    ),
+    access.documentScopeClause(user),
+  ]);
+  if (!acl.length && !scope) return null;
 
   const [[folders], [docs], groupIds] = await Promise.all([
     pool.query('SELECT id, path FROM folders WHERE company_id = ?', [user.companyId]),
-    pool.query('SELECT id, folder_id FROM documents WHERE company_id = ?', [user.companyId]),
+    pool.query(
+      `SELECT d.id, d.folder_id FROM documents d WHERE d.company_id = ?${scope ? ` AND ${scope.sql}` : ''}`,
+      [user.companyId, ...(scope ? scope.params : [])]
+    ),
     groupIdsFor(user.id),
   ]);
+  if (!acl.length) return new Set(docs.map((d) => d.id));
 
   const rowsByTarget = new Map();
   for (const r of acl) {
@@ -146,8 +241,8 @@ async function accessibleDocumentIds(user) {
     if (!rowsByTarget.has(key)) rowsByTarget.set(key, []);
     rowsByTarget.get(key).push(r);
   }
-  const grants = (r) => ((r.principal_type === 'user' && r.principal_id === user.id)
-    || (r.principal_type === 'group' && groupIds.includes(r.principal_id))) && LEVEL_RANK[r.permission_level] >= LEVEL_RANK.view;
+  const grants = (r) => ((r.principal_type === 'user' && Number(r.principal_id) === Number(user.id))
+    || (r.principal_type === 'group' && groupIds.includes(r.principal_id))) && rowCapabilities(r).includes('view');
 
   // A folder's chain is itself plus every folder whose path is a prefix of
   // its own (same `path LIKE CONCAT(ancestor.path, ' / %')` rule as folderChainIds).
@@ -168,4 +263,4 @@ async function accessibleDocumentIds(user) {
   return allowed;
 }
 
-module.exports = { LEVEL_RANK, hasAccess, filterAccessible, accessibleDocumentIds };
+module.exports = { LEVEL_RANK, CAPABILITIES, LEVEL_CAPS, rowCapabilities, hasAccess, capabilitiesFor, effectiveCapabilities, filterAccessible, accessibleDocumentIds };

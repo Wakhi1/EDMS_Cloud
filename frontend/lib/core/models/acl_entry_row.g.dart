@@ -14,6 +14,7 @@ _AclEntryRow _$AclEntryRowFromJson(Map<String, dynamic> json) => _AclEntryRow(
   principalId: (json['principal_id'] as num).toInt(),
   principalName: json['principal_name'] as String?,
   permissionLevel: json['permission_level'] as String,
+  capabilities: json['capabilities'] as String?,
   grantedBy: (json['granted_by'] as num?)?.toInt(),
   grantedAt: json['granted_at'] as String?,
 );
@@ -27,6 +28,7 @@ Map<String, dynamic> _$AclEntryRowToJson(_AclEntryRow instance) =>
       'principal_id': instance.principalId,
       'principal_name': instance.principalName,
       'permission_level': instance.permissionLevel,
+      'capabilities': instance.capabilities,
       'granted_by': instance.grantedBy,
       'granted_at': instance.grantedAt,
     };

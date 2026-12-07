@@ -2,10 +2,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/widgets/stat_grid.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
 import '../../../core/models/audit_log_row.dart';
 import '../../../core/theme/pspf_tokens.dart';
+import '../../../core/theme/ui_config.dart';
 import '../../../core/utils/file_saver/file_saver.dart';
 import '../../../core/auth/auth_providers.dart';
 import '../../../core/widgets/compact_controls.dart';
@@ -75,7 +77,7 @@ class _AuditScreenState extends ConsumerState<AuditScreen> {
     final logAsync = ref.watch(auditLogProvider);
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(18, 12, 18, 12),
+      padding: context.ui.pagePadding,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -111,6 +113,25 @@ class _AuditScreenState extends ConsumerState<AuditScreen> {
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: 10),
+          Builder(
+            builder: (context) {
+              final rows = logAsync.valueOrNull;
+              final tokens = context.tokens;
+              int of(String a) => rows?.where((r) => r.action == a).length ?? 0;
+              return StatGrid(
+                items: [
+                  StatItem(Icons.list_alt_outlined, 'Entries shown', rows == null ? '…' : '${rows.length}'),
+                  StatItem(Icons.person_outline, 'People', rows == null ? '…' : '${rows.map((r) => r.userName).whereType<String>().toSet().length}'),
+                  StatItem(Icons.visibility_outlined, 'Views', '${of('View')}'),
+                  StatItem(Icons.download_outlined, 'Downloads', '${of('Download')}', color: tokens.warn),
+                  StatItem(Icons.edit_outlined, 'Edits', '${of('Edit') + of('Create')}'),
+                  StatItem(Icons.delete_outline, 'Deletions', '${of('Delete')}', color: of('Delete') > 0 ? tokens.bad : null),
+                  StatItem(Icons.login, 'Sign-ins', '${of('Login')}'),
+                ],
+              );
+            },
           ),
           const SizedBox(height: 10),
           const _VerifyChainResult(),
@@ -426,9 +447,9 @@ class _AuditTable extends StatelessWidget {
       ),
     );
 
-    return Container(
-      decoration: BoxDecoration(
-        border: Border.all(color: tokens.line),
+    return Container(clipBehavior: context.ui.cardClip, 
+      decoration: BoxDecoration(borderRadius: context.ui.cardRadius, 
+        border: context.ui.cardBorder(tokens.line),
         color: tokens.surf,
       ),
       child: Column(

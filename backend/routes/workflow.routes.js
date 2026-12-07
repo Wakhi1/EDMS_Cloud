@@ -70,7 +70,7 @@ router.get('/', requireModuleAccess('workflow'), asyncHandler(async (req, res) =
  */
 router.post(
   '/',
-  requireModuleAccess('workflow', true),
+  requireModuleAccess('workflow', 'create'),
   [
     body('name').trim().notEmpty(),
     body('steps').isArray({ min: 1 }),
@@ -267,7 +267,7 @@ router.put(
 );
 
 /** DELETE /api/workflow/:id — refuses if any instance is still in flight. */
-router.delete('/:id', requireModuleAccess('workflow', true), asyncHandler(async (req, res) => {
+router.delete('/:id', requireModuleAccess('workflow', 'delete'), asyncHandler(async (req, res) => {
   const [[workflow]] = await pool.query('SELECT id, name FROM workflows WHERE id = ? AND company_id = ?', [req.params.id, req.user.companyId]);
   if (!workflow) return fail(res, 'Workflow not found', 404);
 

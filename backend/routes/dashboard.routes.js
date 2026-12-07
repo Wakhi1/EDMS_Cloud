@@ -27,6 +27,7 @@ const { authenticate } = require('../middleware/auth.middleware');
 const { getSetting, getSettingInt } = require('../services/settings.service');
 const aclService = require('../services/acl.service');
 const { buildInsights } = require('../services/insights.service');
+const { cached } = require('../services/cache.service');
 
 const router = express.Router();
 router.use(authenticate);
@@ -180,10 +181,15 @@ async function storageSection(user) {
  * activity, each section shaped by the caller's role and record access.
  * See services/insights.service.js.
  */
-router.get('/insights', asyncHandler(async (req, res) => ok(res, await buildInsights(req.user))));
+// Cached briefly per user (30 s): the dashboard is the first screen everyone
+// opens and these aggregates scan most tables. Record changes clear the
+// company's entries (cache.invalidate(`dash:<companyId>`)).
+router.get('/insights', asyncHandler(async (req, res) => ok(res, await cached(`dash:${req.user.companyId}:insights:${req.user.id}`, 30_000, () => buildInsights(req.user)))));
 
 /** GET /api/dashboard/summary */
-router.get('/summary', asyncHandler(async (req, res) => {
+router.get('/summary', asyncHandler(async (req, res) => ok(res, await cached(`dash:${req.user.companyId}:summary:${req.user.id}`, 30_000, () => buildSummary(req)))));
+
+async function buildSummary(req) {
   const isAdmin = req.user.role === 'System Administrator';
   const modules = isAdmin ? null : await viewableModules(req.user);
   const can = (...names) => isAdmin || names.some((n) => modules.has(n));
@@ -194,7 +200,7 @@ router.get('/summary', asyncHandler(async (req, res) => {
     access.folders ? foldersSection(req.user) : null,
     access.storage ? storageSection(req.user) : null,
   ]);
-  return ok(res, { access, documents, folders, storage });
-}));
+  return { access, documents, folders, storage };
+}
 
 module.exports = router;

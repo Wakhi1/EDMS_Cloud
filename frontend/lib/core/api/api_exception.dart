@@ -21,7 +21,11 @@ class FieldError {
 /// envelope (see backend/utils/apiResponse.js), plus network-level failures
 /// (timeout, no connection) that never reached the server at all.
 class ApiException implements Exception {
-  const ApiException({required this.message, this.statusCode, this.rawErrors, this.debugInfo});
+  const ApiException({required this.message, this.statusCode, this.rawErrors, this.debugInfo, this.isNetworkError = false});
+
+  /// The request never got a response (no connection, timeout, dropped
+  /// socket) — as opposed to the server answering with an error.
+  final bool isNetworkError;
 
   final String message;
   final int? statusCode;
@@ -67,17 +71,19 @@ class ApiException implements Exception {
       case DioExceptionType.connectionTimeout:
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
-        return ApiException(message: 'The connection to the server timed out.', debugInfo: debugInfo);
+        return ApiException(message: 'The connection to the server timed out.', debugInfo: debugInfo, isNetworkError: true);
       case DioExceptionType.connectionError:
         return ApiException(
           message: 'Could not reach the server. Check your network connection.',
           debugInfo: debugInfo,
+          isNetworkError: true,
         );
       default:
         return ApiException(
           message: e.message ?? 'The request failed.',
           statusCode: e.response?.statusCode,
           debugInfo: debugInfo,
+          isNetworkError: e.response == null && e.type == DioExceptionType.unknown,
         );
     }
   }

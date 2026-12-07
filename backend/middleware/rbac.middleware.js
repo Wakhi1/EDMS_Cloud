@@ -7,6 +7,7 @@ const { pool } = require('../config/db');
 const { fail } = require('../utils/apiResponse');
 const { logAudit } = require('../services/audit.service');
 const { HOME_COMPANY_ID } = require('../services/license.service');
+const access = require('../services/access.service');
 
 /** Restrict a route to an explicit list of role names. */
 function allowRoles(...roles) {
@@ -26,32 +27,57 @@ function allowRoles(...roles) {
   };
 }
 
-/** Restrict a route to a named module, checked against role_module_permissions. */
-function requireModuleAccess(moduleName, needsEdit = false) {
+/**
+ * Restrict a route to a named module and action, checked against
+ * role_module_permissions (cached — see services/access.service.js) and the
+ * company's feature flags.
+ *
+ * `action` is one of view / create / edit / delete / export / configure.
+ * For backwards compatibility `true` means edit and false/omitted view.
+ */
+function requireModuleAccess(moduleName, action = 'view') {
+  const needed = action === true ? 'edit' : (action === false || action == null ? 'view' : action);
   return async (req, res, next) => {
     try {
-      const [rows] = await pool.query(
-        `SELECT can_view, can_edit FROM role_module_permissions WHERE company_id = ? AND role_id = ? AND module = ? LIMIT 1`,
-        [req.user.companyId, req.user.roleId, moduleName]
-      );
-      const perm = rows[0];
-      const allowed = perm && (needsEdit ? perm.can_edit : perm.can_view);
-      if (!allowed) {
+      if (!await access.isModuleEnabled(req.user.companyId, moduleName)) {
+        return fail(res, `The ${moduleLabel(moduleName)} module is turned off for your organisation`, 403, { disabledModule: access.MODULE_ALIASES[moduleName] || moduleName });
+      }
+      if (!await access.can(req.user, moduleName, needed)) {
         await logAudit({
           userId: req.user.id,
           action: 'Permission',
           recordType: 'module',
           recordId: moduleName,
-          detail: `Denied access to module "${moduleName}"`,
+          detail: `Denied ${needed} in module "${moduleName}"`,
           ip: req.ip,
         });
-        return fail(res, `Your role is not permitted to open ${moduleName}`, 403);
+        return fail(res, needed === 'view'
+          ? `Your role is not permitted to open ${moduleLabel(moduleName)}`
+          : `Your role is not permitted to ${needed} in ${moduleLabel(moduleName)}`, 403);
       }
       return next();
     } catch (err) {
       return next(err);
     }
   };
+}
+
+/** 403 when a toggleable feature (e.g. sharing, comments) is turned off for the company. */
+function requireFeature(moduleName) {
+  return async (req, res, next) => {
+    try {
+      if (await access.isModuleEnabled(req.user.companyId, moduleName)) return next();
+      return fail(res, `The ${moduleLabel(moduleName)} module is turned off for your organisation`, 403, { disabledModule: moduleName });
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
+function moduleLabel(key) {
+  const k = access.MODULE_ALIASES[key] || key;
+  const m = access.MODULES.find((x) => x.key === k);
+  return m ? m.label : key;
 }
 
 /**
@@ -92,4 +118,4 @@ function requireHomeCompanyAdmin(req, res, next) {
   return isHomeCompanyAdmin(req.user) ? next() : denyDeployment(req, res);
 }
 
-module.exports = { allowRoles, requireModuleAccess, isHomeCompany, isHomeCompanyAdmin, requireHomeCompany, requireHomeCompanyAdmin };
+module.exports = { allowRoles, requireModuleAccess, requireFeature, isHomeCompany, isHomeCompanyAdmin, requireHomeCompany, requireHomeCompanyAdmin };

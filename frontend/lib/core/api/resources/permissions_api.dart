@@ -32,10 +32,16 @@ class PermissionsApi {
     required String principalType,
     required int principalId,
     required String permissionLevel,
+    List<String>? capabilities,
   }) async {
     final response = await _client.post(
       Endpoints.permissionsFor(targetType, targetId),
-      data: {'principalType': principalType, 'principalId': principalId, 'permissionLevel': permissionLevel},
+      data: {
+        'principalType': principalType,
+        'principalId': principalId,
+        'permissionLevel': permissionLevel,
+        if (capabilities != null) 'capabilities': capabilities,
+      },
     );
     _client.unwrap(response, (_) => null);
   }
