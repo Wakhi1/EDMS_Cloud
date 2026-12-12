@@ -57,7 +57,8 @@ async function uploadEncrypted(objectKey, encryptedBuffer, contentType = 'applic
 async function downloadEncrypted(storageObjectRow) {
   const provider = providers[storageObjectRow.provider];
   if (!provider) throw new Error(`Storage provider "${storageObjectRow.provider}" is not configured on this server`);
-  return provider.download(storageObjectRow.object_key);
+  // Local disk also gets the folder the file was written to (see local.provider.js#download).
+  return provider.download(storageObjectRow.object_key, storageObjectRow.bucket_or_container);
 }
 
 async function deleteObject(storageObjectRow) {

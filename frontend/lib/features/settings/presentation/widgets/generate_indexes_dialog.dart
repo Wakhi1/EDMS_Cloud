@@ -20,7 +20,7 @@ class GenerateIndexesDialog extends StatefulWidget {
 
 class _GenerateIndexesDialogState extends State<GenerateIndexesDialog> {
   int? _documentTypeId;
-  final _countController = TextEditingController(text: '20');
+  final _countController = TextEditingController(text: '100');
 
   @override
   void initState() {
@@ -37,9 +37,9 @@ class _GenerateIndexesDialogState extends State<GenerateIndexesDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Generate indexes'),
+      title: const Text('Generate record numbers'),
       content: SizedBox(
-        width: 340,
+        width: 380,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -55,8 +55,18 @@ class _GenerateIndexesDialogState extends State<GenerateIndexesDialog> {
               controller: _countController,
               autofocus: true,
               keyboardType: TextInputType.number,
-              decoration: const InputDecoration(labelText: 'How many', hintText: '1-500'),
+              decoration: const InputDecoration(
+                labelText: 'How many',
+                hintText: '1 – 10,000',
+                helperText: 'Numbered on from the highest number used this year (e.g. INV-2026-0042, 0043, …). Generate again any time for more.',
+                helperMaxLines: 3,
+              ),
             ),
+            const SizedBox(height: 10),
+            Wrap(spacing: 6, children: [
+              for (final n in const [100, 500, 1000, 5000])
+                ActionChip(label: Text('$n'), onPressed: () => setState(() => _countController.text = '$n')),
+            ]),
           ],
         ),
       ),
@@ -65,7 +75,7 @@ class _GenerateIndexesDialogState extends State<GenerateIndexesDialog> {
         ElevatedButton(
           onPressed: () {
             final count = int.tryParse(_countController.text.trim());
-            if (_documentTypeId == null || count == null || count < 1 || count > 500) return;
+            if (_documentTypeId == null || count == null || count < 1 || count > 10000) return;
             Navigator.of(context).pop((documentTypeId: _documentTypeId!, count: count));
           },
           child: const Text('Generate'),

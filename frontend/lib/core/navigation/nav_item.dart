@@ -47,7 +47,7 @@ const kNavGroups = <NavGroup>[
   ]),
   NavGroup('Records', [
     NavItem(label: 'Repository', shortLabel: 'Files', icon: PhosphorIconsDuotone.folders, carbonIcon: CarbonIcons.folder, path: RoutePaths.repository, moduleKey: 'repository'),
-    NavItem(label: 'Smart Upload', shortLabel: 'Upload', icon: PhosphorIconsDuotone.uploadSimple, carbonIcon: CarbonIcons.documentImport, path: '/upload', moduleKey: 'capture'),
+    NavItem(label: 'Smart Upload', shortLabel: 'Upload', icon: PhosphorIconsDuotone.uploadSimple, carbonIcon: CarbonIcons.documentImport, path: '/upload', moduleKey: 'upload'),
     NavItem(label: 'Capture & Scan', shortLabel: 'Capture', icon: PhosphorIconsDuotone.scan, carbonIcon: CarbonIcons.scan, path: '/capture', moduleKey: 'capture'),
     NavItem(label: 'Search', shortLabel: 'Search', icon: PhosphorIconsDuotone.magnifyingGlass, carbonIcon: CarbonIcons.search, path: RoutePaths.search, moduleKey: 'repository'),
     NavItem(label: 'Clients', shortLabel: 'Clients', icon: PhosphorIconsDuotone.handshake, carbonIcon: CarbonIcons.userProfile, path: '/clients', moduleKey: 'clients'),

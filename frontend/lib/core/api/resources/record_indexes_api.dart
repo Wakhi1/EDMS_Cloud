@@ -23,9 +23,14 @@ class RecordIndexesApi {
     return _client.unwrapList(response, RecordIndexRow.fromJson);
   }
 
-  Future<List<String>> generate({required int documentTypeId, required int count}) async {
+  /// Returns how many were made and the first / last number.
+  Future<({int count, String? first, String? last})> generate({required int documentTypeId, required int count}) async {
     final response = await _client.post(Endpoints.recordIndexesGenerate, data: {'documentTypeId': documentTypeId, 'count': count});
-    return _client.unwrap(response, (data) => ((data as Map<String, dynamic>)['generated'] as List).cast<String>());
+    return _client.unwrap(response, (data) {
+      final m = data as Map<String, dynamic>;
+      final list = (m['generated'] as List? ?? const []).cast<String>();
+      return (count: (m['count'] as num?)?.toInt() ?? list.length, first: m['first'] as String? ?? list.firstOrNull, last: m['last'] as String? ?? list.lastOrNull);
+    });
   }
 
   Future<int> create({required int documentTypeId, required String indexValue}) async {

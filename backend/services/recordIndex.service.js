@@ -29,25 +29,43 @@ class IndexUnavailableError extends Error {
   }
 }
 
-/** Produces `count` unique candidate "TYPECODE-YEAR-NNNN" strings, checked against both record_indexes and legacy documents.record_no. */
+/** Largest number already used after `prefix` (in record_indexes and documents.record_no). */
+async function highestNumber(prefix) {
+  const sql = (table, col) => `SELECT MAX(CAST(SUBSTRING(${col}, ?) AS UNSIGNED)) AS n FROM ${table}
+     WHERE ${col} LIKE ? AND SUBSTRING(${col}, ?) REGEXP '^[0-9]+$'`;
+  const like = `${prefix.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+  const from = prefix.length + 1;
+  const [[a]] = await pool.query(sql('record_indexes', 'index_value'), [from, like, from]);
+  const [[b]] = await pool.query(sql('documents', 'record_no'), [from, like, from]);
+  return Math.max(Number(a.n) || 0, Number(b.n) || 0);
+}
+
+/**
+ * Produces `count` new "TYPECODE-YEAR-NNNN" values, numbered on from the
+ * highest one already used this year for the type (record_indexes and legacy
+ * documents.record_no) — so there is no practical limit and no collisions.
+ * Numbers have at least 4 digits and grow (10000, 10001, …) when needed.
+ */
 async function generateIndexValues(typeCode, count) {
   const year = new Date().getFullYear();
+  const prefix = `${typeCode}-${year}-`;
+  let next = (await highestNumber(prefix)) + 1;
   const values = [];
-  let attempts = 0;
-  while (values.length < count && attempts < count * 20) {
-    attempts += 1;
-    const suffix = String(Math.floor(Math.random() * 10000)).padStart(4, '0');
-    const candidate = `${typeCode}-${year}-${suffix}`;
-    if (values.includes(candidate)) continue; // eslint-disable-line no-continue
+  while (values.length < count) {
+    const batch = [];
+    for (let i = 0; i < count - values.length; i += 1) {
+      batch.push(`${prefix}${String(next).padStart(4, '0')}`);
+      next += 1;
+    }
+    // Belt and braces: skip any value that exists in another form.
     // eslint-disable-next-line no-await-in-loop
-    const [[existingIndex]] = await pool.query('SELECT id FROM record_indexes WHERE index_value = ?', [candidate]);
-    if (existingIndex) continue; // eslint-disable-line no-continue
-    // eslint-disable-next-line no-await-in-loop
-    const [[existingDoc]] = await pool.query('SELECT id FROM documents WHERE record_no = ?', [candidate]);
-    if (existingDoc) continue; // eslint-disable-line no-continue
-    values.push(candidate);
+    const [taken] = await pool.query(
+      'SELECT index_value AS v FROM record_indexes WHERE index_value IN (?) UNION SELECT record_no FROM documents WHERE record_no IN (?)',
+      [batch, batch]
+    );
+    const used = new Set(taken.map((t) => t.v));
+    values.push(...batch.filter((v) => !used.has(v)));
   }
-  if (values.length < count) throw new Error(`Could only generate ${values.length}/${count} unique index values — try a smaller count`);
   return values;
 }
 
@@ -63,8 +81,39 @@ async function claimSpecificIndex({ recordIndexId, documentTypeId, companyId }) 
   return row;
 }
 
+/**
+ * When the Indexing module is turned off nobody manages the pool, so it
+ * refills itself: makes sure at least `min` available numbers exist for the
+ * type (sequential, same format as generated ones). No-op while Indexing is on.
+ */
+async function topUpWhenUnmanaged({ companyId, documentTypeId, userId, min = 10 }) {
+  // Required lazily: access.service is a sibling with its own pool use.
+  const access = require('./access.service'); // eslint-disable-line global-require
+  if (await access.isModuleEnabled(companyId, 'indexing')) return 0;
+  const [[{ n }]] = await pool.query(
+    `SELECT COUNT(*) AS n FROM record_indexes WHERE company_id = ? AND document_type_id = ? AND status = 'available'`,
+    [companyId, documentTypeId]
+  );
+  if (Number(n) >= min) return 0;
+  const [[type]] = await pool.query('SELECT code FROM document_types WHERE id = ? AND company_id = ?', [documentTypeId, companyId]);
+  if (!type) return 0;
+  let owner = userId;
+  if (!owner) {
+    const [[u]] = await pool.query('SELECT id FROM users WHERE company_id = ? ORDER BY id LIMIT 1', [companyId]);
+    owner = u?.id;
+  }
+  if (!owner) return 0;
+  const values = await generateIndexValues(type.code, min - Number(n));
+  await pool.query(
+    'INSERT IGNORE INTO record_indexes (company_id, document_type_id, index_value, created_by) VALUES ?',
+    [values.map((v) => [companyId, documentTypeId, v, owner])]
+  );
+  return values.length;
+}
+
 /** Claims the oldest available index for a type — for unattended paths (Capture & Scan batch, Import) with no human picker. */
-async function claimNextAvailable({ documentTypeId, companyId }) {
+async function claimNextAvailable({ documentTypeId, companyId, userId }) {
+  await topUpWhenUnmanaged({ companyId, documentTypeId, userId, min: 1 });
   for (let attempt = 0; attempt < 5; attempt += 1) {
     // eslint-disable-next-line no-await-in-loop
     const [[candidate]] = await pool.query(
@@ -105,6 +154,7 @@ async function linkIndexToDocument(recordIndexId, documentId) {
 }
 
 module.exports = {
+  topUpWhenUnmanaged,
   NoAvailableIndexError,
   IndexUnavailableError,
   generateIndexValues,

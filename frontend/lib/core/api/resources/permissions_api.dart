@@ -46,6 +46,28 @@ class PermissionsApi {
     _client.unwrap(response, (_) => null);
   }
 
+/// GET /api/permissions/:type/:id — own and inherited grants as raw maps
+  /// (with principal_name, source, source_path, granted_by_name, can_manage).
+  Future<Map<String, dynamic>> grants(String targetType, String targetId) async {
+    final response = await _client.get(Endpoints.permissionsFor(targetType, targetId), silent403: true);
+    return _client.unwrap(response, (data) => data as Map<String, dynamic>);
+  }
+
+  /// GET /api/permissions/:type/:id/effective — every user, what they can do here and why.
+  Future<Map<String, dynamic>> effective(String targetType, String targetId) async {
+    final response = await _client.get('${Endpoints.permissionsFor(targetType, targetId)}/effective', silent403: true);
+    return _client.unwrap(response, (data) => data as Map<String, dynamic>);
+  }
+
+  /// PUT /api/permissions/:aclId — change an existing grant's level / capabilities.
+  Future<void> updateGrant(int aclId, {required String permissionLevel, List<String>? capabilities}) async {
+    final response = await _client.put(
+      Endpoints.permissionAclById('$aclId'),
+      data: {'permissionLevel': permissionLevel, 'capabilities': capabilities},
+    );
+    _client.unwrap(response, (_) => null);
+  }
+
   Future<void> revoke(int aclId) async {
     final response = await _client.delete(Endpoints.permissionAclById('$aclId'));
     _client.unwrap(response, (_) => null);

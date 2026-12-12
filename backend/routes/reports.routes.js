@@ -512,9 +512,33 @@ router.get('/export', asyncHandler(async (req, res) => {
       const sig = await signatureService.getSignatureImage(req.user.id);
       if (sig) signature = { ...sig, signedBy: req.user.fullName };
     }
+    const kpi = await periodKpis(req, req.query);
+    const fmt = (n) => Number(n || 0).toLocaleString('en-GB');
+    const { formatBytes } = require('../utils/pdfReport'); // eslint-disable-line global-require
+    const period = req.query.from && req.query.to ? `${req.query.from} to ${req.query.to}` : 'All time';
+    const filters = [
+      period,
+      req.query.departmentId ? 'one department' : null,
+      req.query.documentTypeId ? 'one document type' : null,
+    ].filter(Boolean).join('  ·  ');
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', 'attachment; filename="reports-export.pdf"');
-    return res.send(await toPdfBuffer('Reports Export', sections, { branding, logo, signature }));
+    res.setHeader('Content-Disposition', `attachment; filename="records-report-${new Date().toISOString().slice(0, 10)}.pdf"`);
+    return res.send(await toPdfBuffer('Records Management Report', sections, {
+      branding, logo, signature,
+      subtitle: filters,
+      generatedBy: req.user.fullName,
+      classification: 'Internal — confidential',
+      summary: [
+        { label: 'Records', value: fmt(kpi.records) },
+        { label: 'Live records', value: fmt(kpi.live) },
+        { label: 'Awaiting approval', value: fmt(kpi.pendingApproval), tone: kpi.pendingApproval ? 'warning' : 'good' },
+        { label: 'Approved', value: fmt(kpi.approved), tone: 'good' },
+        { label: 'Without retention class', value: fmt(kpi.noRetention), tone: kpi.noRetention ? 'warning' : 'good' },
+        { label: 'Confidential', value: fmt(kpi.confidential) },
+        { label: 'Pages held', value: fmt(kpi.pages) },
+        { label: 'Storage used', value: formatBytes(kpi.bytes) },
+      ],
+    }));
   }
   // csv: one section per block, separated by a blank line and its own header row — a single flat CSV can't represent multiple differently-shaped tables otherwise.
   const header = branding?.name ? `${branding.name} — Reports Export — Generated ${new Date().toISOString()}\n\n` : '';

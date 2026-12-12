@@ -8,6 +8,7 @@ import '../../features/backup/presentation/backup_screen.dart';
 import '../../features/bootstrap/presentation/bootstrap_screen.dart';
 import '../../features/capture/presentation/capture_screen.dart';
 import '../../features/dashboard/presentation/dashboard_screen.dart';
+import '../../features/clients/checklists/client_checklist_screen.dart';
 import '../../features/clients/clients_screen.dart';
 import '../../features/document_viewer/presentation/viewer_screen.dart';
 import '../../features/integrations/presentation/integrations_screen.dart';
@@ -142,6 +143,16 @@ final goRouterProvider = Provider<GoRouter>((ref) {
           GoRoute(path: '/people', builder: (context, state) => PeopleScreen(initialTab: peopleTabFor(state))),
           GoRoute(path: RoutePaths.users, redirect: (context, state) => '/people?tab=users'),
           GoRoute(path: '/clients', builder: (context, state) => const ClientsScreen()),
+          // Client configuration lives in Settings → Clients; old links still work.
+          GoRoute(path: '/clients/checklist-types', redirect: (context, state) => '/settings?section=clients'),
+          GoRoute(path: '/clients/types', redirect: (context, state) => '/settings?section=clients'),
+          GoRoute(
+            path: '/clients/:clientId/checklists/:checklistId',
+            builder: (context, state) => ClientChecklistScreen(
+              clientId: int.parse(state.pathParameters['clientId']!),
+              checklistId: int.parse(state.pathParameters['checklistId']!),
+            ),
+          ),
           GoRoute(path: RoutePaths.permissions, builder: (context, state) => const PermissionsHomeScreen()),
           GoRoute(
             path: RoutePaths.permissionsDetail,

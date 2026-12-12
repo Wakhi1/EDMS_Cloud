@@ -82,6 +82,10 @@ class AccessSummary {
   /// May the user do [action] in [module]? Unknown modules (not in the
   /// matrix) are left to the server.
   bool can(String module, [String action = 'view']) {
+    // 'upload' mirrors the server's requireUploadAccess: Capture & Scan when
+    // that module is on, otherwise Repository create — so turning scanning
+    // off never turns off uploading.
+    if (module == 'upload') return isEnabled('capture') ? can('capture', 'create') : can('repository', 'create');
     if (!isEnabled(module)) return false;
     final m = modules[_aliases[module] ?? module] ?? modules[module];
     if (m == null) return modules.isEmpty || !_matrixModules.contains(module);
@@ -152,7 +156,7 @@ class FeatureFlag {
 
 /// Human labels shared by the access screens.
 const kCapabilityLabels = <String, (String, String)>{
-  'view': ('View', 'See the record and its metadata'),
+  'view': ('View (visible)', 'Sees it in lists and search, and its metadata'),
   'preview': ('Preview', 'Open the file in the viewer'),
   'download': ('Download', 'Save a copy of the file'),
   'print': ('Print', 'Print from the viewer'),

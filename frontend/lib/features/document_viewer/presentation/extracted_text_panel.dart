@@ -81,23 +81,22 @@ class _ExtractedTextPanelState extends ConsumerState<ExtractedTextPanel> {
 
     final ocrAsync = ref.watch(documentOcrTextProvider(widget.documentId));
 
-    return Container(clipBehavior: context.ui.cardClip, 
+    return Container(
+      clipBehavior: context.ui.cardClip,
       decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(border: Border(bottom: BorderSide(color: tokens.line))),
+            decoration: BoxDecoration(
+              border: Border(bottom: BorderSide(color: tokens.line)),
+            ),
             child: Row(
               children: [
                 Text('EXTRACTED TEXT', style: textTheme.labelSmall),
                 const Spacer(),
-                IconButton(
-                  icon: const Icon(Icons.close, size: 16),
-                  tooltip: 'Hide',
-                  onPressed: () => setState(() => _expanded = false),
-                ),
+                IconButton(icon: const Icon(Icons.close, size: 16), tooltip: 'Hide', onPressed: () => setState(() => _expanded = false)),
               ],
             ),
           ),
@@ -107,10 +106,7 @@ class _ExtractedTextPanelState extends ConsumerState<ExtractedTextPanel> {
               error: (error, _) => Center(
                 child: Padding(
                   padding: const EdgeInsets.all(16),
-                  child: Text(
-                    error is ApiException ? error.message : '$error',
-                    style: TextStyle(color: tokens.ink2),
-                  ),
+                  child: Text(error is ApiException ? error.message : '$error', style: TextStyle(color: tokens.ink2)),
                 ),
               ),
               data: (text) {

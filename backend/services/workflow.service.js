@@ -94,7 +94,8 @@ async function startWorkflowInstance({ conn: existingConn, workflowId, documentI
 
     await assignStep({ conn, instanceId: instance.insertId, step: firstStep, documentId, companyId, ip });
     await conn.query('UPDATE documents SET status = "pending_approval" WHERE id = ?', [documentId]);
-    await logAudit({ userId, action: 'Edit', recordType: 'document', recordId: documentId, detail: `Workflow "${workflowId}" started`, ip });
+    const [[wf]] = await conn.query('SELECT name FROM workflows WHERE id = ?', [workflowId]);
+    await logAudit({ userId, action: 'Edit', recordType: 'document', recordId: documentId, detail: `Workflow "${wf ? wf.name : workflowId}" started`, ip });
 
     if (ownsConn) await conn.commit();
     return instance.insertId;

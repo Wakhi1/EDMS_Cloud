@@ -37,9 +37,16 @@ class _CreateRoleDialogState extends State<CreateRoleDialog> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            TextField(controller: _nameController, autofocus: true, decoration: const InputDecoration(labelText: 'Name')),
+            TextField(
+              controller: _nameController,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: 'Name'),
+            ),
             const SizedBox(height: 12),
-            TextField(controller: _descriptionController, decoration: const InputDecoration(labelText: 'Description (optional)')),
+            TextField(
+              controller: _descriptionController,
+              decoration: const InputDecoration(labelText: 'Description (optional)'),
+            ),
             const SizedBox(height: 4),
             CheckboxListTile(
               value: _mfaRequired,
@@ -51,10 +58,7 @@ class _CreateRoleDialogState extends State<CreateRoleDialog> {
             const SizedBox(height: 4),
             const Align(
               alignment: Alignment.centerLeft,
-              child: Text(
-                'New roles start with no module access — grant it in the permission matrix below after creating.',
-                style: TextStyle(fontSize: 11.5),
-              ),
+              child: Text('New roles start with no module access — grant it in the permission matrix below after creating.', style: TextStyle(fontSize: 11.5)),
             ),
           ],
         ),

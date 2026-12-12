@@ -75,6 +75,8 @@ const {
 } = require("./services/license/scheduler");
 const { startPushScheduler } = require("./services/push/scheduler");
 const { startAuditRetentionScheduler } = require("./services/audit/retention.scheduler");
+const { startOcrWorker } = require("./services/ocrJobs.service");
+const { startUploadCleanup } = require("./services/uploadStaging.service");
 
 const app = express();
 
@@ -129,8 +131,22 @@ const limiter = rateLimit({
   max: Number(process.env.RATE_LIMIT_MAX) || 300,
   standardHeaders: true,
   legacyHeaders: false,
+  // Chunks of a resumable upload have their own, higher limit below: one
+  // big file is hundreds of small authenticated requests.
+  skip: (req) => isUploadChunk(req),
+});
+function isUploadChunk(req) {
+  return req.method === "PUT" && /^\/uploads\/[a-f0-9]{32}\/chunks\/\d+$/.test(req.path);
+}
+const chunkLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: Number(process.env.UPLOAD_CHUNK_RATE_LIMIT_MAX) || 6000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skip: (req) => !isUploadChunk(req),
 });
 app.use("/api", limiter);
+app.use("/api", chunkLimiter);
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -202,6 +218,8 @@ const PORT = process.env.PORT || 4000;
     ["license", startLicenseScheduler],
     ["outbound push", startPushScheduler],
     ["audit retention", startAuditRetentionScheduler],
+    ["background OCR", startOcrWorker],
+    ["upload staging cleanup", startUploadCleanup],
   ];
   for (const [name, start] of background) {
     try {

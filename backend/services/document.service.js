@@ -15,6 +15,7 @@ const ocrService = require('./ocr.service');
 const { countPages } = require('./pageCount.service');
 const { stampSignatureOntoPdf } = require('./pdfStamp.service');
 const { firstForeignReference, unknownReferenceMessage } = require('../utils/companyScope');
+const { getSettingBool } = require('./settings.service');
 
 class DuplicateRecordNoError extends Error {
   constructor(recordNo) {
@@ -107,7 +108,7 @@ async function registerDocument({
   recordNo, title, documentTypeId, folderId, departmentId,
   memberNumber, memberName, classification, retentionClassId,
   storageProviderId, storagePrefix, customFields = [],
-  userId, ip, allowDuplicate = false, ocrResult: precomputedOcr,
+  userId, ip, allowDuplicate = false, ocrResult: precomputedOcr, ocrMode = 'inline',
 }) {
   // Derived from the acting user rather than threaded through every caller
   // (documents.routes.js, capture/batch.service.js, import.service.js) —
@@ -161,7 +162,13 @@ async function registerDocument({
   // pure CPU work on the plaintext buffer, no need to hold a pooled
   // connection while it runs. Never blocks registration: resolves to
   // { text: null, confidence: null } on any extraction failure.
-  const ocrResult = precomputedOcr || await ocrService.extractText(buffer, mimeType, originalName);
+  // ocrMode 'defer' (interactive uploads): read only text already in the
+  // file now and OCR scans in the background after registration, so a big
+  // scan never holds up the request. 'inline' (unattended intake) OCRs
+  // here, unless OCR at upload is turned off in Settings.
+  const ocrOnUpload = await getSettingBool('ocr_on_upload', true);
+  const ocrResult = precomputedOcr
+    || await ocrService.extractText(buffer, mimeType, originalName, { ocr: ocrMode !== 'defer' && ocrOnUpload });
   const pages = await countPages(buffer, mimeType, originalName);
 
   const conn = await pool.getConnection();
@@ -233,7 +240,12 @@ async function registerDocument({
       detail: `${recordNo} registered (${uploadResult.provider})`, ip,
     });
 
-    return { id: doc.insertId, recordNo, versionId: version.insertId };
+    let ocrJobId = null;
+    if (ocrMode === 'defer' && ocrOnUpload && !ocrResult.text && ocrService.isOcrable(mimeType)) {
+      // Required here, not at the top: ocrJobs.service requires this module.
+      ocrJobId = await require('./ocrJobs.service').enqueueAfterUpload({ companyId, documentId: doc.insertId, userId }); // eslint-disable-line global-require
+    }
+    return { id: doc.insertId, recordNo, versionId: version.insertId, ocrJobId };
   } catch (err) {
     await conn.rollback();
     throw err;
@@ -402,8 +414,118 @@ async function embedSignatureIntoDocument(conn, { documentId, companyId, userId,
   return { versionId: version.insertId, versionNo: nextVersion };
 }
 
+class RecordNotFoundError extends Error {
+  constructor() {
+    super('Record not found');
+    this.code = 'RECORD_NOT_FOUND';
+  }
+}
+
+/**
+ * Writes a new current version of an existing record from an uploaded file
+ * (encrypted like v1, OCR'd, page-counted) — never overwrites older
+ * versions. Shared by versions.routes.js (upload a new version) and the
+ * client checklists (replace a checklist item's file). Callers check the
+ * user's "upload_version" capability first.
+ * @returns {Promise<{versionId: number, versionNo: number}>}
+ * @throws {RecordNotFoundError}
+ */
+async function addDocumentVersion({ documentId, companyId, userId, ip, buffer, originalName, mimeType }) {
+  const ocrResult = await ocrService.extractText(buffer, mimeType, originalName);
+  const pages = await countPages(buffer, mimeType, originalName);
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const [[doc]] = await conn.query('SELECT record_no FROM documents WHERE id = ? FOR UPDATE', [documentId]);
+    if (!doc) throw new RecordNotFoundError();
+
+    const [[maxVer]] = await conn.query('SELECT COALESCE(MAX(version_no), 0) AS maxVer FROM document_versions WHERE document_id = ?', [documentId]);
+    const nextVersion = Number(maxVer.maxVer) + 1;
+
+    const enc = envelopeEncryptFile(buffer);
+    const objectKey = `documents/${doc.record_no}/v${nextVersion}/${Date.now()}-${originalName}.enc`;
+    const uploadResult = await storageService.uploadEncrypted(objectKey, enc.encryptedFile, mimeType);
+
+    const [storageRow] = await conn.query(
+      `INSERT INTO document_storage_objects
+         (company_id, provider, bucket_or_container, object_key, region, content_type, size_bytes, is_encrypted, checksum_sha256)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      [companyId, uploadResult.provider, uploadResult.bucket, uploadResult.objectKey, uploadResult.region,
+       mimeType, buffer.length, enc.checksumSha256]
+    );
+
+    await conn.query('UPDATE document_versions SET is_current = 0 WHERE document_id = ?', [documentId]);
+
+    const [version] = await conn.query(
+      `INSERT INTO document_versions
+         (company_id, document_id, version_no, file_name, mime_type, size_bytes, page_count, page_count_estimated, storage_object_id, ocr_text, is_current, created_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
+      [companyId, documentId, nextVersion, originalName, mimeType, buffer.length, pages.count, pages.estimated ? 1 : 0, storageRow.insertId, ocrResult.text, userId]
+    );
+
+    const [kek] = await conn.query('SELECT id FROM key_encryption_keys WHERE is_active = 1 LIMIT 1');
+    if (!kek[0]) throw new Error('No active key_encryption_keys row — run the seed data / rotate a KEK first');
+    await conn.query(
+      `INSERT INTO document_encryption_keys
+         (company_id, document_version_id, key_encryption_key_id, algorithm, wrapped_dek, dek_iv, dek_auth_tag, file_iv, file_auth_tag)
+       VALUES (?, ?, ?, 'aes-256-gcm', ?, ?, ?, ?, ?)`,
+      [companyId, version.insertId, kek[0].id, enc.wrappedDek, enc.dekIv, enc.dekAuthTag, enc.fileIv, enc.fileAuthTag]
+    );
+
+    await conn.query('UPDATE documents SET current_version_id = ? WHERE id = ?', [version.insertId, documentId]);
+    await conn.commit();
+
+    await logAudit({ userId, action: 'Edit', recordType: 'document', recordId: documentId, detail: `New version v${nextVersion}`, ip });
+    return { versionId: version.insertId, versionNo: nextVersion };
+  } catch (err) {
+    await conn.rollback();
+    throw err;
+  } finally {
+    conn.release();
+  }
+}
+
+class IntegrityError extends Error {
+  constructor() {
+    super('Integrity check failed — content does not match the stored checksum');
+    this.code = 'INTEGRITY';
+  }
+}
+
+/**
+ * The decrypted bytes of one stored version (fetched from its storage
+ * provider, decrypted, checksum-verified) plus its file name and type.
+ * Shared by the viewer's content endpoint and background OCR jobs.
+ * @returns {Promise<{buffer: Buffer, fileName: string, mimeType: string, versionId: number}|null>}
+ * @throws {IntegrityError}
+ */
+async function loadVersionPlaintext(versionId) {
+  const [[row]] = await pool.query(
+    `SELECT dv.id AS version_id, dv.file_name, dv.mime_type, dso.*,
+            dek.wrapped_dek, dek.dek_iv, dek.dek_auth_tag, dek.file_iv, dek.file_auth_tag
+       FROM document_versions dv
+       JOIN document_storage_objects dso ON dso.id = dv.storage_object_id
+       LEFT JOIN document_encryption_keys dek ON dek.document_version_id = dv.id
+      WHERE dv.id = ?`,
+    [versionId]
+  );
+  if (!row) return null;
+  const fetched = await storageService.downloadEncrypted(row);
+  const buffer = row.is_encrypted
+    ? envelopeDecryptFile({
+      encryptedFile: fetched, fileIv: row.file_iv, fileAuthTag: row.file_auth_tag,
+      wrappedDek: row.wrapped_dek, dekIv: row.dek_iv, dekAuthTag: row.dek_auth_tag,
+    })
+    : fetched;
+  if (row.checksum_sha256 && sha256(buffer) !== row.checksum_sha256) throw new IntegrityError();
+  return { buffer, fileName: row.file_name, mimeType: row.mime_type, versionId: row.version_id };
+}
+
 module.exports = {
   retentionAtCapture, CAPTURE_TRIGGER,
   registerDocument, DuplicateRecordNoError, DuplicateContentError, findDuplicateByContentHash,
   relocateDocumentStorage, embedSignatureIntoDocument,
+  addDocumentVersion, RecordNotFoundError, loadVersionPlaintext, IntegrityError,
 };

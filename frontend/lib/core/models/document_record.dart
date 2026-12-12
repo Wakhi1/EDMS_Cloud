@@ -44,6 +44,19 @@ abstract class DocumentRecord with _$DocumentRecord {
     @JsonKey(name: 'owner_id', fromJson: _intFromDynamic) int? ownerId,
     @JsonKey(name: 'client_id', fromJson: _intFromDynamic) int? clientId,
     @JsonKey(name: 'client_name') String? clientName,
+    @JsonKey(name: 'document_type_id', fromJson: _intFromDynamic) int? documentTypeId,
+    @JsonKey(name: 'folder_id', fromJson: _intFromDynamic) int? folderId,
+    // The record's latest workflow run (null = never routed): where it is
+    // and who it's waiting on.
+    @JsonKey(name: 'workflow_instance_id', fromJson: _intFromDynamic) int? workflowInstanceId,
+    @JsonKey(name: 'workflow_status') String? workflowStatus,
+    @JsonKey(name: 'workflow_name') String? workflowName,
+    @JsonKey(name: 'workflow_step_name') String? workflowStepName,
+    @JsonKey(name: 'workflow_step_order', fromJson: _intFromDynamic) int? workflowStepOrder,
+    @JsonKey(name: 'workflow_step_count', fromJson: _intFromDynamic) int? workflowStepCount,
+    @JsonKey(name: 'workflow_started_at') String? workflowStartedAt,
+    @JsonKey(name: 'workflow_completed_at') String? workflowCompletedAt,
+    @JsonKey(name: 'workflow_waiting_on') String? workflowWaitingOn,
     // What the caller may do with this record (detail endpoint only; null
     // from the list). See backend acl.service CAPABILITIES.
     List<String>? capabilities,
@@ -56,6 +69,17 @@ extension DocumentRecordPages on DocumentRecord {
   /// True when the server allows [capability] — or when it didn't say
   /// (list rows, older servers): the server still enforces it on use.
   bool may(String capability) => capabilities == null || capabilities!.contains(capability);
+
+  bool get inWorkflow => workflowStatus == 'in_progress';
+
+  /// "Step 2 of 3 · Finance review" for a running workflow; null otherwise.
+  String? get workflowStageLabel {
+    if (!inWorkflow) return null;
+    final step = workflowStepOrder != null && workflowStepCount != null && workflowStepCount! > 0
+        ? 'Step $workflowStepOrder of $workflowStepCount'
+        : 'In progress';
+    return workflowStepName == null ? step : '$step · $workflowStepName';
+  }
 
   /// "12", "~3" (estimated from text length, not read from the file) or "—".
   String get pagesLabel => pageCount == null ? '—' : '${pageCountEstimated ? '~' : ''}$pageCount';

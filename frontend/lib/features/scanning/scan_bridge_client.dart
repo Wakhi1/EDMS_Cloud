@@ -84,6 +84,43 @@ class ScanBridgeClient {
     return Uint8List.fromList(response.data ?? const []);
   });
 
+  /// Bridge 1.1+ can return page images (for the preview / page-correction
+  /// step) and turn corrected pages back into a PDF.
+  static bool supportsPreview(String? bridgeVersion) {
+    final parts = (bridgeVersion ?? '').split('.').map((p) => int.tryParse(p) ?? 0).toList();
+    if (parts.length < 2) return false;
+    return parts[0] > 1 || (parts[0] == 1 && parts[1] >= 1);
+  }
+
+  /// Scans and returns one JPEG per page, without OCR — reviewed and
+  /// corrected in the app, then turned into a PDF by [buildPdf].
+  Future<List<Uint8List>> scanImages(ScanRequest request) => _guard(() async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/scan',
+      data: {
+        'driver': request.driver,
+        'device': ?request.device,
+        'source': request.source,
+        'dpi': request.dpi,
+        'bitDepth': request.bitDepth,
+        'pageSize': request.pageSize,
+        'format': 'images',
+      },
+      options: Options(contentType: 'application/json'),
+    );
+    return [for (final p in (response.data?['pages'] as List? ?? const [])) base64Decode('$p')];
+  });
+
+  /// The reviewed pages (JPEG/PNG) as one PDF via NAPS2 — searchable when [ocr].
+  Future<Uint8List> buildPdf(List<Uint8List> pages, {required bool ocr, required String ocrLanguage}) => _guard(() async {
+    final response = await _dio.post<List<int>>(
+      '/pdf',
+      data: {'pages': [for (final p in pages) base64Encode(p)], 'ocr': ocr, 'ocrLang': ocrLanguage},
+      options: Options(responseType: ResponseType.bytes, contentType: 'application/json', sendTimeout: const Duration(minutes: 5)),
+    );
+    return Uint8List.fromList(response.data ?? const []);
+  });
+
   Future<T> _guard<T>(Future<T> Function() call) async {
     try {
       return await call();

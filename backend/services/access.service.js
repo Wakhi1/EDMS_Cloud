@@ -168,6 +168,6 @@ function invalidateAccess() {
 
 module.exports = {
   ACTIONS, MODULES, TOGGLEABLE_MODULES, MODULE_ALIASES,
-  can, profile, modulePermissions, disabledModules, isModuleEnabled,
+  isAdmin, can, profile, modulePermissions, disabledModules, isModuleEnabled,
   documentScopeClause, inDataScope, canConfigureDepartment, summary, invalidateAccess,
 };

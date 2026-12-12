@@ -28,6 +28,10 @@ class _OcrScanningSettingsTabState extends ConsumerState<OcrScanningSettingsTab>
   String? _engine;
   final _languageController = TextEditingController();
   final _bridgeController = TextEditingController();
+  final _maxMbController = TextEditingController();
+  bool _ocrOnUpload = true;
+  bool _ocrManual = true;
+  bool _autoRename = false;
   bool _seeded = false;
   bool _saving = false;
   bool _testing = false;
@@ -37,6 +41,7 @@ class _OcrScanningSettingsTabState extends ConsumerState<OcrScanningSettingsTab>
   void dispose() {
     _languageController.dispose();
     _bridgeController.dispose();
+    _maxMbController.dispose();
     super.dispose();
   }
 
@@ -46,6 +51,10 @@ class _OcrScanningSettingsTabState extends ConsumerState<OcrScanningSettingsTab>
     _engine = s.ocrEngine;
     _languageController.text = s.ocrLanguage;
     _bridgeController.text = s.scanBridgeUrl;
+    _maxMbController.text = '${s.uploadMaxMb}';
+    _ocrOnUpload = s.ocrOnUpload;
+    _ocrManual = s.ocrManualEnabled;
+    _autoRename = s.checklistAutoRename;
   }
 
   Future<void> _save(ScanningSettings current) async {
@@ -57,6 +66,11 @@ class _OcrScanningSettingsTabState extends ConsumerState<OcrScanningSettingsTab>
       if (_engine != null && _engine != current.ocrEngine) await api.update('ocr_engine', _engine!);
       if (language != current.ocrLanguage) await api.update('ocr_language', language);
       if (bridge != current.scanBridgeUrl) await api.update('scan_bridge_url', bridge);
+      if (_ocrOnUpload != current.ocrOnUpload) await api.update('ocr_on_upload', '$_ocrOnUpload');
+      if (_ocrManual != current.ocrManualEnabled) await api.update('ocr_manual_enabled', '$_ocrManual');
+      if (_autoRename != current.checklistAutoRename) await api.update('checklist_auto_rename', '$_autoRename');
+      final maxMb = int.tryParse(_maxMbController.text.trim());
+      if (maxMb != null && maxMb != current.uploadMaxMb) await api.update('upload_max_mb', '$maxMb');
       ref.invalidate(scanningSettingsProvider);
       ref.invalidate(systemSettingsListProvider);
       _seeded = false;
@@ -147,6 +161,54 @@ class _OcrScanningSettingsTabState extends ConsumerState<OcrScanningSettingsTab>
                 helperText: 'Three-letter codes, joined with + for several — e.g. eng, or eng+por. '
                     'For NAPS2, install each on the scanning PCs: NAPS2.Console.exe --install ocr-eng',
                 helperMaxLines: 3,
+              ),
+            ),
+            const Divider(height: 32),
+            Text('When OCR runs', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 2),
+            Text(
+              'OCR runs in the background, after a record is registered, so big scans never hold up an upload. '
+              'Records whose files already contain text are not OCR\x27d.',
+              style: TextStyle(fontSize: 11.5, color: tokens.ink3),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: _ocrOnUpload,
+              onChanged: isAdmin ? (v) => setState(() => _ocrOnUpload = v) : null,
+              title: const Text('OCR new uploads automatically', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              subtitle: Text('Scans and images uploaded in Smart Upload, Capture and client checklists.', style: TextStyle(fontSize: 11.5, color: tokens.ink2)),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: _ocrManual,
+              onChanged: isAdmin ? (v) => setState(() => _ocrManual = v) : null,
+              title: const Text('Allow "Run OCR" on existing records', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              subtitle: Text('Repository → select records → Run OCR. Needs edit access to each record.', style: TextStyle(fontSize: 11.5, color: tokens.ink2)),
+            ),
+            const Divider(height: 32),
+            Text('Uploads & client checklists', style: Theme.of(context).textTheme.titleSmall),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: 260,
+              child: TextField(
+                controller: _maxMbController,
+                enabled: isAdmin,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'Largest upload (MB)', helperText: 'Files are sent in resumable chunks'),
+              ),
+            ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: _autoRename,
+              onChanged: isAdmin ? (v) => setState(() => _autoRename = v) : null,
+              title: const Text('Rename checklist files automatically', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+              subtitle: Text(
+                'On: files filed under a client checklist item are named from the checklist type\x27s pattern. '
+                'Off: they keep their own name unless the user types one.',
+                style: TextStyle(fontSize: 11.5, color: tokens.ink2),
               ),
             ),
             const Divider(height: 32),

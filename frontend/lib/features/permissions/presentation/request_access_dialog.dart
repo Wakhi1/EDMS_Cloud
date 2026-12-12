@@ -54,10 +54,9 @@ class _RequestAccessDialogState extends ConsumerState<RequestAccessDialog> {
       actions: [
         TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Cancel')),
         ElevatedButton(
-          onPressed: () => Navigator.of(context).pop((
-            requestedLevel: _requestedLevel,
-            reason: _reasonController.text.trim().isEmpty ? null : _reasonController.text.trim(),
-          )),
+          onPressed: () => Navigator.of(
+            context,
+          ).pop((requestedLevel: _requestedLevel, reason: _reasonController.text.trim().isEmpty ? null : _reasonController.text.trim())),
           child: const Text('Submit request'),
         ),
       ],

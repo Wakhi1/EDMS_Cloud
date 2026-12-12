@@ -51,6 +51,21 @@ async function groupIdsFor(userId) {
   return rows.map((r) => r.group_id);
 }
 
+/**
+ * Who a user is, for matching grants: themselves, their groups and their
+ * department. Returns a predicate over document_acl rows.
+ */
+async function principalMatcher(userId) {
+  const [groupIds, [[u]]] = await Promise.all([
+    groupIdsFor(userId),
+    pool.query('SELECT department_id FROM users WHERE id = ?', [userId]),
+  ]);
+  const departmentId = u ? u.department_id : null;
+  return (r) => (r.principal_type === 'user' && Number(r.principal_id) === Number(userId))
+    || (r.principal_type === 'group' && groupIds.includes(Number(r.principal_id)))
+    || (r.principal_type === 'department' && departmentId != null && Number(r.principal_id) === Number(departmentId));
+}
+
 /** A folder's own id plus every ancestor's, via the materialised `path` column. */
 async function folderChainIds(folderId) {
   const [[folder]] = await pool.query('SELECT id, path, company_id FROM folders WHERE id = ?', [folderId]);
@@ -131,9 +146,8 @@ async function capabilitiesFor(user, targetType, targetId) {
   const rows = await applicableAclRows(targetType, targetId);
   if (!rows.length) return [...CAPABILITIES];
 
-  const groupIds = await groupIdsFor(user.id);
-  const mine = rows.filter((r) => (r.principal_type === 'user' && Number(r.principal_id) === Number(user.id))
-    || (r.principal_type === 'group' && groupIds.includes(r.principal_id)));
+  const matches = await principalMatcher(user.id);
+  const mine = rows.filter(matches);
   // The most specific grant wins: a grant on the document itself replaces
   // whatever the user inherits from its folders, so a record can be locked
   // down (e.g. view without download) inside a folder they fully control.
@@ -149,8 +163,25 @@ async function capabilitiesFor(user, targetType, targetId) {
  * actions on a record. `user` needs id, role, roleId, companyId.
  */
 async function effectiveCapabilities(user, documentId) {
-  const caps = new Set(await capabilitiesFor(user, 'document', documentId));
-  if (!caps.size) return [];
+  return roleNarrowing(user, await capabilitiesFor(user, 'document', documentId));
+}
+
+/** Narrows ACL capabilities by the role's module actions and the company's feature flags. */
+async function roleNarrowing(user, aclCaps) {
+  return (await roleNarrowingExplained(user, aclCaps)).capabilities;
+}
+
+/**
+ * Role permissions are the ceiling; record and folder grants decide access
+ * within it. Returns what is left and, for each capability the role (or a
+ * module switched off) takes away, the rule that does it — so the access
+ * screens can say "Download: blocked by role Data Clerk (Repository →
+ * Export)" instead of showing two sets of permissions that seem to disagree.
+ */
+async function roleNarrowingExplained(user, aclCaps) {
+  const caps = new Set(aclCaps);
+  const blocked = {};
+  if (!caps.size) return { capabilities: [], blocked };
   const [canEdit, canDelete, canExport, canCommentRole, commentsOn, sharingOn, canVersion, canPerm] = await Promise.all([
     access.can(user, 'repository', 'edit'),
     access.can(user, 'repository', 'delete'),
@@ -161,17 +192,22 @@ async function effectiveCapabilities(user, documentId) {
     access.can(user, 'versions', 'create'),
     access.can(user, 'permissions', 'edit'),
   ]);
-  const drop = (c, keep) => { if (!keep) caps.delete(c); };
-  drop('edit', canEdit);
-  drop('move', canEdit);
-  drop('delete', canDelete);
-  drop('download', canExport);
-  drop('print', canExport);
-  drop('comment', canCommentRole && commentsOn);
-  drop('share', canEdit && sharingOn);
-  drop('upload_version', canVersion);
-  drop('manage_access', canPerm);
-  return CAPABILITIES.filter((c) => caps.has(c));
+  const drop = (c, keep, rule) => {
+    if (keep || !caps.has(c)) return;
+    caps.delete(c);
+    blocked[c] = rule;
+  };
+  const role = { kind: 'role', role: user.role };
+  drop('edit', canEdit, { ...role, module: 'repository', action: 'edit' });
+  drop('move', canEdit, { ...role, module: 'repository', action: 'edit' });
+  drop('delete', canDelete, { ...role, module: 'repository', action: 'delete' });
+  drop('download', canExport, { ...role, module: 'repository', action: 'export' });
+  drop('print', canExport, { ...role, module: 'repository', action: 'export' });
+  drop('comment', canCommentRole && commentsOn, commentsOn ? { ...role, module: 'comments', action: 'create' } : { kind: 'feature', module: 'comments' });
+  drop('share', canEdit && sharingOn, sharingOn ? { ...role, module: 'repository', action: 'edit' } : { kind: 'feature', module: 'sharing' });
+  drop('upload_version', canVersion, { ...role, module: 'versions', action: 'create' });
+  drop('manage_access', canPerm, { ...role, module: 'permissions', action: 'edit' });
+  return { capabilities: CAPABILITIES.filter((c) => caps.has(c)), blocked };
 }
 
 /**
@@ -225,13 +261,13 @@ async function accessibleDocumentIds(user) {
   ]);
   if (!acl.length && !scope) return null;
 
-  const [[folders], [docs], groupIds] = await Promise.all([
+  const [[folders], [docs], matches] = await Promise.all([
     pool.query('SELECT id, path FROM folders WHERE company_id = ?', [user.companyId]),
     pool.query(
       `SELECT d.id, d.folder_id FROM documents d WHERE d.company_id = ?${scope ? ` AND ${scope.sql}` : ''}`,
       [user.companyId, ...(scope ? scope.params : [])]
     ),
-    groupIdsFor(user.id),
+    principalMatcher(user.id),
   ]);
   if (!acl.length) return new Set(docs.map((d) => d.id));
 
@@ -241,8 +277,7 @@ async function accessibleDocumentIds(user) {
     if (!rowsByTarget.has(key)) rowsByTarget.set(key, []);
     rowsByTarget.get(key).push(r);
   }
-  const grants = (r) => ((r.principal_type === 'user' && Number(r.principal_id) === Number(user.id))
-    || (r.principal_type === 'group' && groupIds.includes(r.principal_id))) && rowCapabilities(r).includes('view');
+  const grants = (r) => matches(r) && rowCapabilities(r).includes('view');
 
   // A folder's chain is itself plus every folder whose path is a prefix of
   // its own (same `path LIKE CONCAT(ancestor.path, ' / %')` rule as folderChainIds).
@@ -263,4 +298,7 @@ async function accessibleDocumentIds(user) {
   return allowed;
 }
 
-module.exports = { LEVEL_RANK, CAPABILITIES, LEVEL_CAPS, rowCapabilities, hasAccess, capabilitiesFor, effectiveCapabilities, filterAccessible, accessibleDocumentIds };
+module.exports = {
+  LEVEL_RANK, CAPABILITIES, LEVEL_CAPS, rowCapabilities, hasAccess, capabilitiesFor, effectiveCapabilities, filterAccessible, accessibleDocumentIds,
+  applicableAclRows, folderChainIds, roleNarrowing, roleNarrowingExplained,
+};

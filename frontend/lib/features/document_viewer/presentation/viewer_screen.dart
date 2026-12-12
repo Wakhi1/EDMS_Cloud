@@ -2,6 +2,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../../core/widgets/progress_view.dart';
 import 'package:go_router/go_router.dart';
 import 'package:phosphor_flutter/phosphor_flutter.dart';
 
@@ -23,7 +25,10 @@ import '../../../core/widgets/document_preview/xlsx_preview.dart';
 import '../../../core/widgets/empty_state.dart';
 import '../../../core/widgets/result_dialog.dart';
 import '../../../core/widgets/status_chip.dart';
+import '../../clients/checklists/checklist_link_dialog.dart' show fileRecordUnderChecklist;
 import '../../comments/comments_panel.dart';
+import '../../repository/presentation/repository_extras.dart' show WorkflowStageBadge, workflowDetails;
+import '../../sharing/presentation/sharing_screen.dart' show shareDocument;
 import '../providers/viewer_providers.dart';
 import 'extracted_text_panel.dart';
 import 'route_for_approval_dialog.dart';
@@ -43,10 +48,7 @@ class ViewerScreen extends ConsumerWidget {
 
     return detailAsync.when(
       loading: () => const Center(child: CircularProgressIndicator()),
-      error: (error, _) => ErrorState(
-        message: error is ApiException ? error.message : '$error',
-        onRetry: () => ref.invalidate(documentDetailProvider(id)),
-      ),
+      error: (error, _) => ErrorState(message: error is ApiException ? error.message : '$error', onRetry: () => ref.invalidate(documentDetailProvider(id))),
       data: (doc) => _ViewerBody(doc: doc),
     );
   }
@@ -74,6 +76,9 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
   String? _previewContentType;
   String? _previewFileName;
   String? _previewError;
+  int _previewReceived = 0;
+  int _previewTotal = -1;
+  final _previewWatch = Stopwatch();
 
   @override
   void initState() {
@@ -87,9 +92,32 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
     setState(() {
       _previewLoading = true;
       _previewError = null;
+      _previewReceived = 0;
+      _previewTotal = -1;
     });
+    _previewWatch
+      ..reset()
+      ..start();
+    var lastPaint = 0;
     try {
-      final content = await ref.read(documentsApiProvider).content(widget.doc.id, reason: reason);
+      final doc = widget.doc;
+      final content = await ref
+          .read(documentsApiProvider)
+          .content(
+            doc.id,
+            reason: reason,
+            cacheKey: '${doc.id}:${doc.currentVersionNo ?? 0}:${doc.updatedAt ?? ''}',
+            onProgress: (received, total) {
+              // Repaint at most ~10 times a second on a fast connection.
+              final now = _previewWatch.elapsedMilliseconds;
+              if (!mounted || (now - lastPaint < 100 && received < total)) return;
+              lastPaint = now;
+              setState(() {
+                _previewReceived = received;
+                _previewTotal = total;
+              });
+            },
+          );
       if (!mounted) return;
       setState(() {
         _previewBytes = Uint8List.fromList(content.bytes);
@@ -121,7 +149,8 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
     final confirmed = await ConfirmDialog.show(
       context,
       title: 'Declare ${doc.recordNo} final?',
-      body: 'This starts the retention clock — the record moves to "declared final" and its retention due date '
+      body:
+          'This starts the retention clock — the record moves to "declared final" and its retention due date '
           'is computed from its retention class. This cannot be undone from the Viewer.',
       rows: [('Record', doc.title), ('Classification', doc.classification)],
       okLabel: 'Declare final',
@@ -144,10 +173,7 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
   }
 
   Future<void> _routeForApproval() async {
-    final workflowId = await showDialog<int>(
-      context: context,
-      builder: (_) => const RouteForApprovalDialog(),
-    );
+    final workflowId = await showDialog<int>(context: context, builder: (_) => const RouteForApprovalDialog());
     if (workflowId == null) return;
 
     setState(() => _routing = true);
@@ -223,7 +249,10 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
             children: [
               Icon(PhosphorIconsRegular.caretLeft, size: 12, color: tokens.accD),
               const SizedBox(width: 2),
-              Text('Repository', style: TextStyle(fontSize: 11.5, color: tokens.accD, fontWeight: FontWeight.w600)),
+              Text(
+                'Repository',
+                style: TextStyle(fontSize: 11.5, color: tokens.accD, fontWeight: FontWeight.w600),
+              ),
             ],
           ),
         ),
@@ -236,7 +265,10 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
     Widget chip(String label, Color color) => Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       color: color.withValues(alpha: 0.12),
-      child: Text(label.toUpperCase(), style: TextStyle(fontSize: 9.5, letterSpacing: 0.5, fontWeight: FontWeight.w800, color: color)),
+      child: Text(
+        label.toUpperCase(),
+        style: TextStyle(fontSize: 9.5, letterSpacing: 0.5, fontWeight: FontWeight.w800, color: color),
+      ),
     );
     final classificationColor = switch (doc.classification) {
       'confidential' => tokens.bad,
@@ -262,7 +294,14 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
         else
           Tooltip(
             message: 'Your access to this record does not include downloading',
-            child: Row(mainAxisSize: MainAxisSize.min, children: [Icon(Icons.file_download_off_outlined, size: 15, color: tokens.ink3), const SizedBox(width: 4), Text('View only', style: TextStyle(fontSize: 12, color: tokens.ink3))]),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.file_download_off_outlined, size: 15, color: tokens.ink3),
+                const SizedBox(width: 4),
+                Text('View only', style: TextStyle(fontSize: 12, color: tokens.ink3)),
+              ],
+            ),
           ),
         if (doc.status == 'approved' && doc.may('edit'))
           OutlinedButton.icon(
@@ -270,7 +309,7 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
             icon: _declaring ? busy : const Icon(PhosphorIconsRegular.sealCheck, size: 15),
             label: const Text('Declare final'),
           )
-        else if ((doc.status == 'draft' || doc.status == 'rejected') && doc.may('edit'))
+        else if ((doc.status == 'draft' || doc.status == 'rejected') && doc.may('edit') && ref.watch(accessProvider).isEnabled('workflow'))
           OutlinedButton.icon(
             onPressed: _routing ? null : _routeForApproval,
             icon: _routing ? busy : const Icon(PhosphorIconsRegular.flowArrow, size: 15),
@@ -287,12 +326,20 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
                 context.go('/permissions/document/${doc.id}');
               case 'route':
                 _routeForApproval();
+              case 'share':
+                shareDocument(context, ref, doc);
+              case 'checklist':
+                fileRecordUnderChecklist(context, ref, doc, onDone: () => ref.invalidate(documentDetailProvider(doc.id)));
             }
           },
           itemBuilder: (_) => [
             const PopupMenuItem(value: 'versions', child: Text('Version history')),
+            if (doc.may('edit') && ref.watch(accessProvider).can('clients', 'edit'))
+              const PopupMenuItem(value: 'checklist', child: Text('File under client checklist…')),
             if (doc.may('manage_access')) const PopupMenuItem(value: 'access', child: Text('Manage access')),
-            if (doc.status != 'draft' && doc.status != 'rejected' && doc.may('edit')) const PopupMenuItem(value: 'route', child: Text('Route for approval')),
+            if (doc.may('share') && doc.status != 'archived' && doc.status != 'disposed') const PopupMenuItem(value: 'share', child: Text('Share link…')),
+            if (doc.status != 'draft' && doc.status != 'rejected' && doc.may('edit') && ref.watch(accessProvider).isEnabled('workflow'))
+              const PopupMenuItem(value: 'route', child: Text('Route for approval')),
           ],
         ),
       ],
@@ -319,9 +366,15 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
                     runSpacing: 6,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      Text(doc.recordNo, style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.accD)),
+                      Text(
+                        doc.recordNo,
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: tokens.accD),
+                      ),
                       StatusChip.forDocumentStatus(doc.status),
                       chip(doc.classification, classificationColor),
+                      WorkflowStageBadge(doc: doc, showDone: true),
+                      if (doc.inWorkflow && doc.workflowWaitingOn != null)
+                        Text('Waiting on ${doc.workflowWaitingOn}', style: TextStyle(fontSize: 12, color: tokens.ink2)),
                       if (doc.documentType != null) Text(doc.documentType!, style: TextStyle(fontSize: 12, color: tokens.ink2)),
                     ],
                   ),
@@ -344,7 +397,10 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(title.toUpperCase(), style: TextStyle(fontSize: 10, letterSpacing: 0.8, fontWeight: FontWeight.w700, color: tokens.ink3)),
+            Text(
+              title.toUpperCase(),
+              style: TextStyle(fontSize: 10, letterSpacing: 0.8, fontWeight: FontWeight.w700, color: tokens.ink3),
+            ),
             const SizedBox(height: 6),
             for (final (k, v) in present)
               Padding(
@@ -352,8 +408,13 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    SizedBox(width: 104, child: Text(k, style: TextStyle(fontSize: 12, color: tokens.ink2))),
-                    Expanded(child: SelectableText(v!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500))),
+                    SizedBox(
+                      width: 104,
+                      child: Text(k, style: TextStyle(fontSize: 12, color: tokens.ink2)),
+                    ),
+                    Expanded(
+                      child: SelectableText(v!, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500)),
+                    ),
                   ],
                 ),
               ),
@@ -377,7 +438,8 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
       return '${t.day} ${months[t.month - 1]} ${t.year}';
     }
 
-    final panel = Container(clipBehavior: context.ui.cardClip, 
+    final panel = Container(
+      clipBehavior: context.ui.cardClip,
       decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 4),
       child: Column(
@@ -393,8 +455,8 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
             ('Custodian', doc.ownerName),
             ('Retention', doc.retentionClassName),
           ]),
-          if (doc.capabilities != null)
-            section('Your access', [('Allowed', doc.capabilities!.map((c) => kCapabilityLabels[c]?.$1 ?? c).join(', '))]),
+          if (doc.capabilities != null) section('Your access', [('Allowed', doc.capabilities!.map((c) => kCapabilityLabels[c]?.$1 ?? c).join(', '))]),
+          if (doc.workflowStatus != null) section('Workflow', [for (final (k, v) in workflowDetails(doc)) (k, v)]),
           section('Member', [('Name', doc.memberName), ('Number', doc.memberNumber)]),
           section('File', [
             ('File name', doc.fileName),
@@ -409,7 +471,8 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
     );
 
     Widget messageBox({required IconData icon, required String message, Widget? action}) {
-      return Container(clipBehavior: context.ui.cardClip, 
+      return Container(
+        clipBehavior: context.ui.cardClip,
         decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line)),
         padding: const EdgeInsets.all(24),
         alignment: Alignment.center,
@@ -418,7 +481,11 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
           children: [
             Icon(icon, size: 40, color: tokens.ink3),
             const SizedBox(height: 8),
-            Text(message, style: TextStyle(color: tokens.ink2), textAlign: TextAlign.center),
+            Text(
+              message,
+              style: TextStyle(color: tokens.ink2),
+              textAlign: TextAlign.center,
+            ),
             if (action != null) ...[const SizedBox(height: 12), action],
           ],
         ),
@@ -436,7 +503,24 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
         ),
       );
     } else if (_previewLoading) {
-      renderedPreview = const SizedBox(height: 260, child: Center(child: CircularProgressIndicator()));
+      final seconds = _previewWatch.elapsedMilliseconds / 1000;
+      renderedPreview = SizedBox(
+        height: 260,
+        child: Center(
+          child: ProgressView(
+            value: _previewTotal > 0 ? _previewReceived / _previewTotal : null,
+            label: _previewReceived == 0 ? 'Preparing the document…' : 'Loading document',
+            detail: _previewReceived == 0
+                ? (seconds > 3 ? 'Large files are decrypted and checked on the server first' : null)
+                : ProgressView.bytesDetail(
+                    context,
+                    _previewReceived,
+                    _previewTotal > 0 ? _previewTotal : null,
+                    bytesPerSecond: seconds > 0 ? _previewReceived / seconds : null,
+                  ),
+          ),
+        ),
+      );
     } else if (_previewError != null) {
       renderedPreview = SizedBox(
         height: 260,
@@ -452,18 +536,16 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
       // The viewer panel around it draws the border; size to the window so
       // the document gets the room (between 480 and 1000 px tall).
       final fill = (MediaQuery.sizeOf(context).height - 240).clamp(480.0, 1000.0);
-      Widget framed(Widget child, {double? height}) => Container(
-            height: height ?? fill,
-            color: tokens.surf2.withValues(alpha: 0.4),
-            child: child,
-          );
+      Widget framed(Widget child, {double? height}) => Container(height: height ?? fill, color: tokens.surf2.withValues(alpha: 0.4), child: child);
 
       const docxType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
       const xlsxType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
       if (contentType.startsWith('image/')) {
         renderedPreview = framed(
-          InteractiveViewer(child: Center(child: Image.memory(bytes, fit: BoxFit.contain))),
+          InteractiveViewer(
+            child: Center(child: Image.memory(bytes, fit: BoxFit.contain)),
+          ),
         );
       } else if (contentType == 'application/pdf') {
         renderedPreview = framed(PdfPreview(bytes: bytes));
@@ -515,7 +597,8 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
       ),
     );
 
-    final preview = Container(clipBehavior: context.ui.cardClip, 
+    final preview = Container(
+      clipBehavior: context.ui.cardClip,
       decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: tokens.surf),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -525,12 +608,7 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
             decoration: BoxDecoration(
               border: Border(bottom: BorderSide(color: tokens.line)),
             ),
-            child: Row(
-              children: [
-                tab(0, 'Preview', PhosphorIconsRegular.eye),
-                tab(1, 'Extracted text', PhosphorIconsRegular.textAa),
-              ],
-            ),
+            child: Row(children: [tab(0, 'Preview', PhosphorIconsRegular.eye), tab(1, 'Extracted text', PhosphorIconsRegular.textAa)]),
           ),
           Padding(
             padding: const EdgeInsets.all(10),
@@ -557,12 +635,22 @@ class _ViewerBodyState extends ConsumerState<_ViewerBody> {
                   width: 340,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [panel, const SizedBox(height: 16), CommentsPanel(documentId: doc.id)],
+                    children: [
+                      panel,
+                      const SizedBox(height: 16),
+                      CommentsPanel(documentId: doc.id),
+                    ],
                   ),
                 ),
               ],
             )
-          else ...[preview, const SizedBox(height: 16), panel, const SizedBox(height: 16), CommentsPanel(documentId: doc.id)],
+          else ...[
+            preview,
+            const SizedBox(height: 16),
+            panel,
+            const SizedBox(height: 16),
+            CommentsPanel(documentId: doc.id),
+          ],
         ],
       ),
     );

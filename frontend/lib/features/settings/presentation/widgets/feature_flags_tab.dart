@@ -27,9 +27,9 @@ class _FeatureFlagsTabState extends ConsumerState<FeatureFlagsTab> {
 
   static const _effects = <String, String>{
     'approvals': 'Approval inbox and decisions. Workflows can still be designed but nothing is routed for approval.',
-    'workflow': 'Workflow designer and automatic routing of new uploads.',
-    'capture': 'Smart Upload, Capture & Scan and OCR intake.',
-    'indexing': 'Record-number pools under Settings.',
+    'workflow': 'Workflow designer, automatic routing of new uploads and "Route for approval". Uploading is not affected.',
+    'capture': 'Capture & Scan batches and OCR intake. Smart Upload keeps working for anyone who may create records in the Repository.',
+    'indexing': 'Managing record-number pools. Uploads keep working: record numbers are then issued automatically, in sequence.',
     'retention': 'Retention classes, disposal schedules and the disposal queue.',
     'audit': 'The audit trail screen (events are still recorded).',
     'reports': 'Reports and report templates.',

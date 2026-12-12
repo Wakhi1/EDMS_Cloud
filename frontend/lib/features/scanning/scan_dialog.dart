@@ -8,6 +8,8 @@ import '../../core/api/api_providers.dart';
 import '../../core/api/resources/settings_api.dart';
 import '../../core/theme/pspf_tokens.dart';
 import 'scan_bridge_client.dart';
+import 'scan_page_tools.dart';
+import 'scan_review.dart';
 
 /// A finished scan: one PDF, ready to go into an upload queue.
 typedef ScannedDocument = ({Uint8List bytes, String fileName});
@@ -33,7 +35,7 @@ class ScanDialog extends ConsumerStatefulWidget {
   ConsumerState<ScanDialog> createState() => _ScanDialogState();
 }
 
-enum _Phase { connecting, unreachable, noNaps2, ready, scanning }
+enum _Phase { connecting, unreachable, noNaps2, ready, scanning, review }
 
 class _ScanDialogState extends ConsumerState<ScanDialog> {
   _Phase _phase = _Phase.connecting;
@@ -50,6 +52,11 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
   String _bitDepth = 'gray';
   String _pageSize = 'a4';
   bool _ocr = false;
+
+  /// Bridge 1.1+: scan to page images, review/correct them, then build the PDF.
+  bool _supportsPreview = false;
+  bool _preview = true;
+  List<Uint8List>? _reviewPages;
   late final _nameController = TextEditingController(text: _defaultName());
 
   static String _defaultName() {
@@ -87,6 +94,7 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
       if (!mounted) return;
       setState(() {
         _client = client;
+        _supportsPreview = ScanBridgeClient.supportsPreview(status.bridgeVersion);
         _phase = status.naps2Installed ? _Phase.ready : _Phase.noNaps2;
       });
       if (status.naps2Installed) await _loadDevices();
@@ -142,6 +150,24 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
       _phase = _Phase.scanning;
       _error = null;
     });
+    if (_preview && _supportsPreview) {
+      try {
+        final pages = await client.scanImages(_request(settings));
+        if (!mounted) return;
+        setState(() {
+          _reviewPages = pages;
+          _phase = _Phase.review;
+        });
+      } on ScanBridgeException catch (e) {
+        if (mounted) {
+          setState(() {
+            _phase = _Phase.ready;
+            _error = e.message;
+          });
+        }
+      }
+      return;
+    }
     try {
       final bytes = await client.scan((
         driver: _driver,
@@ -154,9 +180,7 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
         ocrLanguage: settings.ocrLanguage,
       ));
       if (!mounted) return;
-      var name = _nameController.text.trim().isEmpty ? _defaultName() : _nameController.text.trim();
-      if (!name.toLowerCase().endsWith('.pdf')) name = '$name.pdf';
-      Navigator.of(context).pop<ScannedDocument>((bytes: bytes, fileName: name));
+      Navigator.of(context).pop<ScannedDocument>((bytes: bytes, fileName: _fileName()));
     } on ScanBridgeException catch (e) {
       if (mounted) {
         setState(() {
@@ -167,8 +191,87 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
     }
   }
 
+  ScanRequest _request(ScanningSettings settings) => (
+    driver: _driver,
+    device: _device,
+    source: _source,
+    dpi: _dpi,
+    bitDepth: _bitDepth,
+    pageSize: _pageSize,
+    ocr: false,
+    ocrLanguage: settings.ocrLanguage,
+  );
+
+  String _fileName() {
+    var name = _nameController.text.trim().isEmpty ? _defaultName() : _nameController.text.trim();
+    if (!name.toLowerCase().endsWith('.pdf')) name = '$name.pdf';
+    return name;
+  }
+
+  /// "Scan more" in the review: same settings, pages appended.
+  Future<List<Uint8List>?> _scanMore() async {
+    final client = _client;
+    final settings = _settings;
+    if (client == null || settings == null) return null;
+    try {
+      return await client.scanImages(_request(settings));
+    } on ScanBridgeException catch (e) {
+      throw Exception(e.message);
+    }
+  }
+
+  /// The reviewed pages -> one PDF: NAPS2 builds it (searchable when OCR is
+  /// on); if the bridge can't, the app builds it and the server reads the text.
+  Future<void> _finishReview(List<PageImage> pages) async {
+    final client = _client!;
+    final settings = _settings!;
+    final stamped = [for (final p in pages) withJpegDpi(p.bytes, _dpi)];
+    Uint8List pdf;
+    try {
+      pdf = await client.buildPdf(stamped, ocr: _ocr, ocrLanguage: settings.ocrLanguage);
+    } on ScanBridgeException {
+      pdf = await buildPdfLocally(pages, _dpi);
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop<ScannedDocument>((bytes: pdf, fileName: _fileName()));
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_phase == _Phase.review && _reviewPages != null) {
+      final settings = _settings!;
+      return Dialog(
+        insetPadding: const EdgeInsets.all(24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 1180, maxHeight: 820),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('Review and correct the scan', style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: ScanReview(
+                    initialPages: _reviewPages!,
+                    onScanMore: _scanMore,
+                    onFinish: _finishReview,
+                    onBack: () => setState(() {
+                      _reviewPages = null;
+                      _phase = _Phase.ready;
+                    }),
+                    ocr: _ocr,
+                    onOcrChanged: (v) => _ocr = v,
+                    ocrLabel: 'Recognise the text on this PC with NAPS2 (${settings.ocrLanguage}). Off: the server reads it after upload.',
+                    fileName: _nameController,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     final scanning = _phase == _Phase.scanning;
     return AlertDialog(
       title: const Text('Scan a document'),
@@ -182,7 +285,7 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
             icon: scanning
                 ? const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.document_scanner_outlined, size: 16),
-            label: Text(scanning ? 'Scanning…' : 'Scan'),
+            label: Text(scanning ? 'Scanning…' : (_preview && _supportsPreview ? 'Scan and preview' : 'Scan')),
           ),
       ],
     );
@@ -234,6 +337,7 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
         return note(_error ?? 'The scan bridge is running, but NAPS2 is not installed on this PC. Install it from naps2.com, then click Try again.', color: tokens.warn);
       case _Phase.ready:
       case _Phase.scanning:
+      case _Phase.review:
         return _form(context, note);
     }
   }
@@ -315,6 +419,19 @@ class _ScanDialogState extends ConsumerState<ScanDialog> {
           decoration: const InputDecoration(labelText: 'File name', suffixText: '.pdf'),
         ),
         const SizedBox(height: 4),
+        SwitchListTile(
+          value: _preview && _supportsPreview,
+          onChanged: enabled && _supportsPreview ? (v) => setState(() => _preview = v) : null,
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          title: const Text('Preview and correct pages before adding', style: TextStyle(fontSize: 12.5)),
+          subtitle: Text(
+            _supportsPreview
+                ? 'Rotate, crop, straighten, clean up, reorder or delete pages — and scan more — before the PDF is made.'
+                : 'Needs scan bridge 1.1 or later on this PC — update the local-agent folder to turn this on.',
+            style: TextStyle(fontSize: 11, color: tokens.ink3),
+          ),
+        ),
         SwitchListTile(
           value: _ocr,
           onChanged: enabled ? (v) => setState(() => _ocr = v) : null,

@@ -1,14 +1,17 @@
 -- =====================================================================
--- MTN EDMS 1.3.1 — production database (clean install)
--- Generated 2026-12-05 for https://mtn.edms.docsecuresd.com
+-- MTN EDMS 1.5.0 — production database (clean install)
+-- Generated 2026-12-12 for https://mtn.edms.docsecuresd.com
 -- ---------------------------------------------------------------------
--- Full current structure (47 tables, incl. license_state, CRM, comments,
--- feature flags), the roles/permissions/settings the system needs, one
--- generic document type and ONE user: admin@test.com (System
+-- Full current structure (58 tables, incl. license_state, CRM, client
+-- checklists, client types & identifiers, client type → checklist
+-- links, approval overrides, OCR jobs, upload sessions),
+-- the roles/permissions/settings the system needs, one generic
+-- document type and ONE user: admin@test.com (System
 -- Administrator). No records, folders, departments or demo data.
 --
 -- For a NEW, EMPTY database only. To upgrade MTN's existing database,
--- run patches/2026-12-05_permissions_crm_comments_flags.sql instead.
+-- run patches/2026-12-12_release_1.4.0.sql (if still on 1.3.x) and
+-- then patches/2026-12-12_release_1.5.0.sql instead.
 --
 -- cPanel: MySQL Databases → create the database + user; phpMyAdmin →
 -- select the database → Import this file.
@@ -204,6 +207,193 @@ LOCK TABLES `capture_batches` WRITE;
 /*!40000 ALTER TABLE `capture_batches` DISABLE KEYS */;
 /*!40000 ALTER TABLE `capture_batches` ENABLE KEYS */;
 UNLOCK TABLES;
+DROP TABLE IF EXISTS `checklist_type_items`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `checklist_type_items` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
+  `checklist_type_id` int(10) unsigned NOT NULL,
+  `label` varchar(190) NOT NULL,
+  `description` varchar(500) DEFAULT NULL,
+  `is_mandatory` tinyint(1) NOT NULL DEFAULT 1,
+  `sort_order` int(11) NOT NULL DEFAULT 0,
+  `document_type_id` int(10) unsigned DEFAULT NULL,
+  `retired_at` datetime DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  KEY `ix_checklist_items_type` (`checklist_type_id`,`sort_order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `checklist_type_items` WRITE;
+/*!40000 ALTER TABLE `checklist_type_items` DISABLE KEYS */;
+/*!40000 ALTER TABLE `checklist_type_items` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `checklist_types`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `checklist_types` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
+  `name` varchar(150) NOT NULL,
+  `description` varchar(500) DEFAULT NULL,
+  `document_type_id` int(10) unsigned DEFAULT NULL,
+  `folder_id` int(10) unsigned DEFAULT NULL,
+  `naming_pattern` varchar(255) NOT NULL DEFAULT '{client_name}_{client_code}_{document_type}',
+  `sanitize_names` tinyint(1) NOT NULL DEFAULT 1,
+  `is_active` tinyint(1) NOT NULL DEFAULT 1,
+  `created_by` int(10) unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_checklist_type_name` (`company_id`,`name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `checklist_types` WRITE;
+/*!40000 ALTER TABLE `checklist_types` DISABLE KEYS */;
+/*!40000 ALTER TABLE `checklist_types` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `client_checklist_files`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `client_checklist_files` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
+  `client_checklist_id` int(10) unsigned NOT NULL,
+  `item_id` int(10) unsigned NOT NULL,
+  `document_id` int(10) unsigned NOT NULL,
+  `original_filename` varchar(255) NOT NULL,
+  `stored_filename` varchar(255) NOT NULL,
+  `uploaded_by` int(10) unsigned DEFAULT NULL,
+  `uploaded_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_checklist_file_item` (`client_checklist_id`,`item_id`),
+  KEY `ix_checklist_files_document` (`document_id`),
+  KEY `ix_checklist_files_item` (`item_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `client_checklist_files` WRITE;
+/*!40000 ALTER TABLE `client_checklist_files` DISABLE KEYS */;
+/*!40000 ALTER TABLE `client_checklist_files` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `client_checklists`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `client_checklists` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
+  `client_id` int(10) unsigned NOT NULL,
+  `checklist_type_id` int(10) unsigned NOT NULL,
+  `created_by` int(10) unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_client_checklist` (`client_id`,`checklist_type_id`),
+  KEY `ix_client_checklists_company` (`company_id`),
+  KEY `ix_client_checklists_type` (`checklist_type_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `client_checklists` WRITE;
+/*!40000 ALTER TABLE `client_checklists` DISABLE KEYS */;
+/*!40000 ALTER TABLE `client_checklists` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `client_identifier_types`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `client_identifier_types` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
+  `name` varchar(120) NOT NULL,
+  `applies_to` enum('individual','organisation','both') NOT NULL DEFAULT 'both',
+  `kind` enum('text','phone','email') NOT NULL DEFAULT 'text',
+  `uniqueness` enum('block','warn','none') NOT NULL DEFAULT 'warn',
+  `pattern` varchar(255) DEFAULT NULL,
+  `hint` varchar(190) DEFAULT NULL,
+  `is_active` tinyint(1) NOT NULL DEFAULT 1,
+  `sort_order` int(11) NOT NULL DEFAULT 0,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_client_identifier_types_name` (`company_id`, `name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `client_identifier_types` WRITE;
+/*!40000 ALTER TABLE `client_identifier_types` DISABLE KEYS */;
+/*!40000 ALTER TABLE `client_identifier_types` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `client_identifiers`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `client_identifiers` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
+  `client_id` int(10) unsigned NOT NULL,
+  `identifier_type_id` int(10) unsigned NOT NULL,
+  `value` varchar(190) NOT NULL,
+  `normalized` varchar(190) NOT NULL,
+  `created_by` int(10) unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_client_identifier` (`client_id`, `identifier_type_id`),
+  KEY `ix_client_identifier_lookup` (`company_id`, `identifier_type_id`, `normalized`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `client_identifiers` WRITE;
+/*!40000 ALTER TABLE `client_identifiers` DISABLE KEYS */;
+/*!40000 ALTER TABLE `client_identifiers` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `client_type_identifiers`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `client_type_identifiers` (
+  `client_type_id` int(10) unsigned NOT NULL,
+  `identifier_type_id` int(10) unsigned NOT NULL,
+  `is_required` tinyint(1) NOT NULL DEFAULT 0,
+  PRIMARY KEY (`client_type_id`, `identifier_type_id`),
+  KEY `ix_cti_identifier` (`identifier_type_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `client_type_identifiers` WRITE;
+/*!40000 ALTER TABLE `client_type_identifiers` DISABLE KEYS */;
+/*!40000 ALTER TABLE `client_type_identifiers` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `client_types`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `client_types` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
+  `name` varchar(120) NOT NULL,
+  `category` enum('individual','organisation') NOT NULL DEFAULT 'organisation',
+  `description` varchar(255) DEFAULT NULL,
+  `is_active` tinyint(1) NOT NULL DEFAULT 1,
+  `sort_order` int(11) NOT NULL DEFAULT 0,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_client_types_name` (`company_id`, `name`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+
+CREATE TABLE `client_type_checklists` (
+  `client_type_id` int(10) unsigned NOT NULL,
+  `checklist_type_id` int(10) unsigned NOT NULL,
+  PRIMARY KEY (`client_type_id`,`checklist_type_id`),
+  KEY `ix_ctc_checklist` (`checklist_type_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `client_types` WRITE;
+/*!40000 ALTER TABLE `client_types` DISABLE KEYS */;
+/*!40000 ALTER TABLE `client_types` ENABLE KEYS */;
+UNLOCK TABLES;
 DROP TABLE IF EXISTS `company_feature_flags`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
 /*!40101 SET character_set_client = utf8 */;
@@ -230,6 +420,7 @@ CREATE TABLE `crm_clients` (
   `client_code` varchar(40) DEFAULT NULL,
   `name` varchar(190) NOT NULL,
   `client_type` enum('organisation','individual') NOT NULL DEFAULT 'organisation',
+  `client_type_id` int(10) unsigned DEFAULT NULL,
   `contact_person` varchar(150) DEFAULT NULL,
   `email` varchar(190) DEFAULT NULL,
   `phone` varchar(40) DEFAULT NULL,
@@ -246,7 +437,8 @@ CREATE TABLE `crm_clients` (
   UNIQUE KEY `uq_crm_client_code` (`company_id`,`client_code`),
   KEY `ix_crm_client_company_name` (`company_id`,`name`),
   KEY `ix_crm_client_department` (`department_id`),
-  KEY `ix_crm_client_manager` (`account_manager_id`)
+  KEY `ix_crm_client_manager` (`account_manager_id`),
+  KEY `ix_crm_client_type` (`client_type_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=latin1 COLLATE=latin1_swedish_ci;
 /*!40101 SET character_set_client = @saved_cs_client */;
 
@@ -281,7 +473,7 @@ CREATE TABLE `document_acl` (
   `company_id` int(10) unsigned NOT NULL,
   `target_type` enum('folder','document') NOT NULL,
   `target_id` int(10) unsigned NOT NULL,
-  `principal_type` enum('user','group') NOT NULL,
+  `principal_type` enum('user','group','department') NOT NULL,
   `principal_id` int(10) unsigned NOT NULL,
   `permission_level` enum('view','comment','edit','approve','full_control','custom') NOT NULL,
   `capabilities` varchar(255) DEFAULT NULL,
@@ -496,6 +688,8 @@ CREATE TABLE `document_workflow_instances` (
   `started_at` datetime NOT NULL DEFAULT current_timestamp(),
   `completed_at` datetime DEFAULT NULL,
   PRIMARY KEY (`id`),
+  KEY `ix_dwi_document_parent` (`document_id`,`parent_instance_id`,`id`),
+  KEY `ix_dwi_document_status` (`document_id`,`status`),
   KEY `fk_dwi_document` (`document_id`),
   KEY `fk_dwi_workflow` (`workflow_id`),
   KEY `fk_dwi_step` (`current_step_id`),
@@ -538,6 +732,8 @@ CREATE TABLE `documents` (
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
   PRIMARY KEY (`id`),
+  KEY `ix_documents_company_created` (`company_id`,`created_at`),
+  KEY `ix_documents_company_classification` (`company_id`,`classification`),
   UNIQUE KEY `uq_doc_company_record_no` (`company_id`,`record_no`),
   KEY `fk_doc_type` (`document_type_id`),
   KEY `fk_doc_folder` (`folder_id`),
@@ -722,6 +918,37 @@ CREATE TABLE `notifications` (
 LOCK TABLES `notifications` WRITE;
 /*!40000 ALTER TABLE `notifications` DISABLE KEYS */;
 /*!40000 ALTER TABLE `notifications` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `ocr_jobs`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `ocr_jobs` (
+  `id` int(10) unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int(10) unsigned NOT NULL,
+  `document_id` int(10) unsigned NOT NULL,
+  `version_id` int(10) unsigned NOT NULL,
+  `status` enum('queued','running','done','failed','cancelled') NOT NULL DEFAULT 'queued',
+  `source` enum('upload','manual') NOT NULL DEFAULT 'manual',
+  `force_ocr` tinyint(1) NOT NULL DEFAULT 0,
+  `pages_total` int(10) unsigned DEFAULT NULL,
+  `pages_done` int(10) unsigned NOT NULL DEFAULT 0,
+  `progress` tinyint(3) unsigned NOT NULL DEFAULT 0,
+  `chars_found` int(10) unsigned DEFAULT NULL,
+  `error` varchar(500) DEFAULT NULL,
+  `requested_by` int(10) unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `started_at` datetime DEFAULT NULL,
+  `finished_at` datetime DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `ix_ocr_jobs_status` (`status`,`id`),
+  KEY `ix_ocr_jobs_document` (`document_id`,`id`),
+  KEY `ix_ocr_jobs_company` (`company_id`,`created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `ocr_jobs` WRITE;
+/*!40000 ALTER TABLE `ocr_jobs` DISABLE KEYS */;
+/*!40000 ALTER TABLE `ocr_jobs` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `otp_codes`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -909,7 +1136,7 @@ CREATE TABLE `role_module_permissions` (
 
 LOCK TABLES `role_module_permissions` WRITE;
 /*!40000 ALTER TABLE `role_module_permissions` DISABLE KEYS */;
-INSERT INTO `role_module_permissions` VALUES (1,1,'approvals',1,1,1,1,1,1,1),(1,1,'capture',1,1,1,0,1,1,1),(1,1,'clients',1,1,1,0,1,0,1),(1,1,'comments',1,1,1,0,1,0,1),(1,1,'repository',1,1,1,1,1,1,1),(1,1,'versions',1,1,1,1,1,1,1),(1,1,'viewer',1,1,1,1,1,1,1),(1,2,'approvals',1,1,1,1,1,1,1),(1,2,'clients',1,0,0,0,1,0,1),(1,2,'comments',1,0,0,0,1,0,1),(1,2,'reports',1,0,0,0,1,0,1),(1,2,'repository',1,0,0,0,1,0,1),(1,2,'viewer',1,0,0,0,1,0,1),(1,3,'approvals',1,1,1,1,1,1,1),(1,3,'clients',1,0,0,0,1,0,1),(1,3,'comments',1,0,0,0,1,0,1),(1,3,'reports',1,0,0,0,1,0,1),(1,3,'repository',1,0,0,0,1,0,1),(1,3,'viewer',1,0,0,0,1,0,1),(1,4,'audit',1,0,0,0,1,0,1),(1,4,'clients',1,1,1,1,1,0,1),(1,4,'comments',1,1,1,1,1,0,1),(1,4,'departments',1,0,0,0,1,0,1),(1,4,'indexing',1,1,1,1,1,1,1),(1,4,'people',1,0,0,0,1,0,1),(1,4,'permissions',1,1,1,1,1,1,1),(1,4,'reports',1,0,0,0,1,0,1),(1,4,'repository',1,1,1,1,1,1,1),(1,4,'retention',1,1,1,1,1,1,1),(1,4,'settings',1,0,0,0,1,0,1),(1,4,'users',1,0,0,0,1,0,1),(1,4,'versions',1,1,1,1,1,1,1),(1,4,'viewer',1,1,1,1,1,1,1),(1,4,'workflow',1,1,1,1,1,1,1),(1,5,'approvals',1,1,1,1,1,1,1),(1,5,'audit',1,1,1,1,1,1,1),(1,5,'backup',1,1,1,1,1,1,1),(1,5,'capture',1,1,1,1,1,1,1),(1,5,'clients',1,1,1,1,1,1,1),(1,5,'comments',1,1,1,1,1,1,1),(1,5,'departments',1,1,1,1,1,1,1),(1,5,'indexing',1,1,1,1,1,1,1),(1,5,'integrations',1,1,1,1,1,1,1),(1,5,'people',1,1,1,1,1,1,1),(1,5,'permissions',1,1,1,1,1,1,1),(1,5,'reports',1,1,1,1,1,1,1),(1,5,'repository',1,1,1,1,1,1,1),(1,5,'retention',1,1,1,1,1,1,1),(1,5,'settings',1,1,1,1,1,1,1),(1,5,'users',1,1,1,1,1,1,1),(1,5,'versions',1,1,1,1,1,1,1),(1,5,'viewer',1,1,1,1,1,1,1),(1,5,'workflow',1,1,1,1,1,1,1),(1,6,'audit',1,0,0,0,1,0,1),(1,6,'clients',1,0,0,0,1,0,1),(1,6,'comments',1,0,0,0,1,0,1),(1,6,'reports',1,0,0,0,1,0,1),(1,6,'repository',1,0,0,0,1,0,1),(1,6,'viewer',1,0,0,0,1,0,1);
+INSERT INTO `role_module_permissions` VALUES (1,1,'approvals',1,1,1,1,1,1,1),(1,1,'capture',1,1,1,0,1,1,1),(1,1,'clients',1,1,1,0,1,0,1),(1,1,'comments',1,1,1,0,1,0,1),(1,1,'repository',1,1,1,1,1,1,1),(1,1,'versions',1,1,1,1,1,1,1),(1,1,'viewer',1,1,1,1,1,1,1),(1,2,'approvals',1,1,1,1,1,1,1),(1,2,'clients',1,0,0,0,1,0,1),(1,2,'comments',1,0,0,0,1,0,1),(1,2,'reports',1,0,0,0,1,0,1),(1,2,'repository',1,0,0,0,1,0,1),(1,2,'viewer',1,0,0,0,1,0,1),(1,3,'approvals',1,1,1,1,1,1,1),(1,3,'clients',1,0,0,0,1,0,1),(1,3,'comments',1,0,0,0,1,0,1),(1,3,'reports',1,0,0,0,1,0,1),(1,3,'repository',1,0,0,0,1,0,1),(1,3,'viewer',1,0,0,0,1,0,1),(1,4,'audit',1,0,0,0,1,0,1),(1,4,'clients',1,1,1,1,1,1,1),(1,4,'comments',1,1,1,1,1,0,1),(1,4,'departments',1,0,0,0,1,0,1),(1,4,'indexing',1,1,1,1,1,1,1),(1,4,'people',1,0,0,0,1,0,1),(1,4,'permissions',1,1,1,1,1,1,1),(1,4,'reports',1,0,0,0,1,0,1),(1,4,'repository',1,1,1,1,1,1,1),(1,4,'retention',1,1,1,1,1,1,1),(1,4,'settings',1,0,0,0,1,0,1),(1,4,'users',1,0,0,0,1,0,1),(1,4,'versions',1,1,1,1,1,1,1),(1,4,'viewer',1,1,1,1,1,1,1),(1,4,'workflow',1,1,1,1,1,1,1),(1,5,'approvals',1,1,1,1,1,1,1),(1,5,'audit',1,1,1,1,1,1,1),(1,5,'backup',1,1,1,1,1,1,1),(1,5,'capture',1,1,1,1,1,1,1),(1,5,'clients',1,1,1,1,1,1,1),(1,5,'comments',1,1,1,1,1,1,1),(1,5,'departments',1,1,1,1,1,1,1),(1,5,'indexing',1,1,1,1,1,1,1),(1,5,'integrations',1,1,1,1,1,1,1),(1,5,'people',1,1,1,1,1,1,1),(1,5,'permissions',1,1,1,1,1,1,1),(1,5,'reports',1,1,1,1,1,1,1),(1,5,'repository',1,1,1,1,1,1,1),(1,5,'retention',1,1,1,1,1,1,1),(1,5,'settings',1,1,1,1,1,1,1),(1,5,'users',1,1,1,1,1,1,1),(1,5,'versions',1,1,1,1,1,1,1),(1,5,'viewer',1,1,1,1,1,1,1),(1,5,'workflow',1,1,1,1,1,1,1),(1,6,'audit',1,0,0,0,1,0,1),(1,6,'clients',1,0,0,0,1,0,1),(1,6,'comments',1,0,0,0,1,0,1),(1,6,'reports',1,0,0,0,1,0,1),(1,6,'repository',1,0,0,0,1,0,1),(1,6,'viewer',1,0,0,0,1,0,1);
 /*!40000 ALTER TABLE `role_module_permissions` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `roles`;
@@ -951,8 +1178,36 @@ CREATE TABLE `system_settings` (
 
 LOCK TABLES `system_settings` WRITE;
 /*!40000 ALTER TABLE `system_settings` DISABLE KEYS */;
-INSERT INTO `system_settings` VALUES ('active_storage_provider',1,'local','Default cloud storage provider for new uploads','2026-12-05 22:50:42'),('audit_chain_anchor_hash',1,NULL,'Hash of the last audit entry removed by retention — where hash-chain verification starts. Managed automatically.','2026-12-05 22:50:42'),('audit_retention_days',1,'0','How many days audit entries are kept (0 = forever, otherwise at least 90). Older entries are deleted daily.','2026-12-05 22:50:42'),('backup_schedule_enabled',1,'false','Run an automatic nightly database backup','2026-12-05 22:50:42'),('backup_schedule_hour',1,'2','Hour of day (0-23, server local time) the automatic nightly backup runs','2026-12-05 22:50:42'),('bulk_export_limit',1,'500','Block bulk export above this many records without override','2026-12-05 22:50:42'),('confidential_reason_required',1,'true','Confidential records require a stated reason to open','2026-12-05 22:50:42'),('embed_approval_signatures',1,'false','When a signature-required approval step is approved, stamp the signature directly onto the document (as a new version), not just the approval record','2026-12-05 22:50:42'),('license_key',1,NULL,'The license key this deployment was activated with — verified live against Docsecure\'s licensing platform on every check','2026-12-05 22:50:42'),('ocr_engine',1,'builtin','Default OCR engine: builtin (Tesseract on the server) or naps2 (NAPS2 OCR at scan time, and on the server when NAPS2 is installed there)','2026-12-05 22:50:42'),('ocr_language',1,'eng','OCR language code(s), e.g. eng or eng+por','2026-12-05 22:50:42'),('redact_bank_numbers',1,'true','Mask bank account numbers for non-Finance roles','2026-12-05 22:50:42'),('scan_bridge_url',1,'http://127.0.0.1:7820','Address of the NAPS2 scan bridge on each scanning PC (see /local-agent)','2026-12-05 22:50:42'),('storage_capacity_bytes',1,'107374182400','Total provisioned storage capacity in bytes, shown on the Dashboard (default 100 GB)','2026-12-05 22:50:42'),('storage_capacity_bytes_aws_s3',1,'0','Provisioned capacity in bytes of the AWS S3 storage location, shown on the Dashboard (0 = not set)','2026-12-05 22:50:42'),('storage_capacity_bytes_azure_blob',1,'0','Provisioned capacity in bytes of the Azure Blob storage location, shown on the Dashboard (0 = not set)','2026-12-05 22:50:42'),('storage_capacity_bytes_gcp_storage',1,'0','Provisioned capacity in bytes of the Google Cloud Storage location, shown on the Dashboard (0 = not set)','2026-12-05 22:50:42'),('storage_capacity_bytes_local',1,'0','Capacity in bytes of the Local disk storage location, shown on the Dashboard (0 = use the disk\'s own size)','2026-12-05 22:50:42'),('watermark_downloads',1,'true','Watermark every download with user and timestamp','2026-12-05 22:50:42');
+INSERT INTO `system_settings` VALUES ('checklist_auto_rename',1,'false','Rename files filed under a client checklist item using the checklist type''s naming pattern (off: files keep their own name unless the user types one)','2026-12-12 00:00:00'),('active_storage_provider',1,'local','Default cloud storage provider for new uploads','2026-12-05 22:50:42'),('audit_chain_anchor_hash',1,NULL,'Hash of the last audit entry removed by retention — where hash-chain verification starts. Managed automatically.','2026-12-05 22:50:42'),('audit_retention_days',1,'0','How many days audit entries are kept (0 = forever, otherwise at least 90). Older entries are deleted daily.','2026-12-05 22:50:42'),('backup_schedule_enabled',1,'false','Run an automatic nightly database backup','2026-12-05 22:50:42'),('backup_schedule_hour',1,'2','Hour of day (0-23, server local time) the automatic nightly backup runs','2026-12-05 22:50:42'),('bulk_export_limit',1,'500','Block bulk export above this many records without override','2026-12-05 22:50:42'),('confidential_reason_required',1,'true','Confidential records require a stated reason to open','2026-12-05 22:50:42'),('embed_approval_signatures',1,'false','When a signature-required approval step is approved, stamp the signature directly onto the document (as a new version), not just the approval record','2026-12-05 22:50:42'),('license_key',1,NULL,'The license key this deployment was activated with — verified live against Docsecure\'s licensing platform on every check','2026-12-05 22:50:42'),('ocr_engine',1,'builtin','Default OCR engine: builtin (Tesseract on the server) or naps2 (NAPS2 OCR at scan time, and on the server when NAPS2 is installed there)','2026-12-05 22:50:42'),('ocr_language',1,'eng','OCR language code(s), e.g. eng or eng+por','2026-12-05 22:50:42'),('redact_bank_numbers',1,'true','Mask bank account numbers for non-Finance roles','2026-12-05 22:50:42'),('scan_bridge_url',1,'http://127.0.0.1:7820','Address of the NAPS2 scan bridge on each scanning PC (see /local-agent)','2026-12-05 22:50:42'),('storage_capacity_bytes',1,'107374182400','Total provisioned storage capacity in bytes, shown on the Dashboard (default 100 GB)','2026-12-05 22:50:42'),('storage_capacity_bytes_aws_s3',1,'0','Provisioned capacity in bytes of the AWS S3 storage location, shown on the Dashboard (0 = not set)','2026-12-05 22:50:42'),('storage_capacity_bytes_azure_blob',1,'0','Provisioned capacity in bytes of the Azure Blob storage location, shown on the Dashboard (0 = not set)','2026-12-05 22:50:42'),('storage_capacity_bytes_gcp_storage',1,'0','Provisioned capacity in bytes of the Google Cloud Storage location, shown on the Dashboard (0 = not set)','2026-12-05 22:50:42'),('storage_capacity_bytes_local',1,'0','Capacity in bytes of the Local disk storage location, shown on the Dashboard (0 = use the disk\'s own size)','2026-12-05 22:50:42'),('ocr_manual_enabled',1,'true','Allow users to run OCR on records that are already in the repository (Repository → select → Run OCR)','2026-12-12 00:00:00'),('ocr_on_upload',1,'true','Run OCR automatically on uploaded scans and images (in the background, after the record is registered)','2026-12-12 00:00:00'),('upload_max_mb',1,'500','Largest file, in MB, that can be uploaded in the app (uploaded in resumable chunks)','2026-12-12 00:00:00'),('watermark_downloads',1,'true','Watermark every download with user and timestamp','2026-12-05 22:50:42');
 /*!40000 ALTER TABLE `system_settings` ENABLE KEYS */;
+UNLOCK TABLES;
+DROP TABLE IF EXISTS `upload_sessions`;
+/*!40101 SET @saved_cs_client     = @@character_set_client */;
+/*!40101 SET character_set_client = utf8 */;
+CREATE TABLE `upload_sessions` (
+  `id` char(32) NOT NULL,
+  `company_id` int(10) unsigned NOT NULL,
+  `user_id` int(10) unsigned NOT NULL,
+  `file_name` varchar(255) NOT NULL,
+  `mime_type` varchar(150) NOT NULL,
+  `size_bytes` bigint(20) unsigned NOT NULL,
+  `chunk_size` int(10) unsigned NOT NULL,
+  `total_chunks` int(10) unsigned NOT NULL,
+  `sha256` char(64) DEFAULT NULL,
+  `status` enum('open','complete','consumed') NOT NULL DEFAULT 'open',
+  `document_id` int(10) unsigned DEFAULT NULL,
+  `created_at` datetime NOT NULL DEFAULT current_timestamp(),
+  `updated_at` datetime NOT NULL DEFAULT current_timestamp() ON UPDATE current_timestamp(),
+  `expires_at` datetime NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `ix_upload_sessions_user` (`user_id`,`status`),
+  KEY `ix_upload_sessions_expires` (`expires_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci;
+/*!40101 SET character_set_client = @saved_cs_client */;
+
+LOCK TABLES `upload_sessions` WRITE;
+/*!40000 ALTER TABLE `upload_sessions` DISABLE KEYS */;
+/*!40000 ALTER TABLE `upload_sessions` ENABLE KEYS */;
 UNLOCK TABLES;
 DROP TABLE IF EXISTS `user_mfa_methods`;
 /*!40101 SET @saved_cs_client     = @@character_set_client */;
@@ -1174,9 +1429,12 @@ CREATE TABLE `workflow_approvals` (
   `decision` enum('pending','approved','rejected') NOT NULL DEFAULT 'pending',
   `comment` varchar(500) DEFAULT NULL,
   `decided_at` datetime DEFAULT NULL,
+  `decided_by` int(10) unsigned DEFAULT NULL,
+  `is_override` tinyint(1) NOT NULL DEFAULT 0,
   `escalated_at` datetime DEFAULT NULL,
   `created_at` datetime NOT NULL DEFAULT current_timestamp(),
   PRIMARY KEY (`id`),
+  KEY `ix_appr_instance_decision` (`instance_id`,`decision`),
   KEY `fk_appr_instance` (`instance_id`),
   KEY `fk_appr_step` (`step_id`),
   KEY `fk_appr_user` (`approver_id`),

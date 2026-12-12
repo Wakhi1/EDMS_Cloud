@@ -16,6 +16,7 @@ const { PERMISSION_LEVELS, TARGET_TYPES, PRINCIPAL_TYPES } = require('../config/
 const { ownsAll } = require('../utils/companyScope');
 const access = require('../services/access.service');
 const aclService = require('../services/acl.service');
+const accessReport = require('../services/accessReport.service');
 
 const TARGET_TABLES = { document: 'documents', folder: 'folders' };
 
@@ -87,38 +88,68 @@ router.put(
   })
 );
 
-/** GET /api/permissions/:targetType/:targetId — ACL rows for a folder or document, own + inherited. */
+/**
+ * GET /api/permissions/:targetType/:targetId — the grants on a folder or
+ * record: its own, plus every ancestor folder's (inherited), each with
+ * where it comes from and whether the caller may change it.
+ */
 router.get('/:targetType/:targetId', requireModuleAccess('permissions'), asyncHandler(async (req, res) => {
   const { targetType, targetId } = req.params;
   if (!TARGET_TYPES.includes(targetType)) return fail(res, 'Invalid target type', 400);
   if (!await ownsAll(req.user.companyId, TARGET_TABLES[targetType], targetId)) return fail(res, 'Not found', 404);
 
-  const [own] = await pool.query(
-    `SELECT a.*, IF(a.principal_type = 'user', u.full_name, g.name) AS principal_name
-     FROM document_acl a
-     LEFT JOIN users u ON a.principal_type = 'user' AND u.id = a.principal_id
-     LEFT JOIN groups g ON a.principal_type = 'group' AND g.id = a.principal_id
-     WHERE a.company_id = ? AND a.target_type = ? AND a.target_id = ?`,
-    [req.user.companyId, targetType, targetId]
-  );
-
-  let inherited = [];
-  if (targetType === 'document') {
-    const [[doc]] = await pool.query('SELECT folder_id FROM documents WHERE id = ? AND company_id = ?', [targetId, req.user.companyId]);
-    if (doc) {
-      [inherited] = await pool.query(
-        `SELECT a.*, IF(a.principal_type = 'user', u.full_name, g.name) AS principal_name
-         FROM document_acl a
-         LEFT JOIN users u ON a.principal_type = 'user' AND u.id = a.principal_id
-         LEFT JOIN groups g ON a.principal_type = 'group' AND g.id = a.principal_id
-         WHERE a.company_id = ? AND a.target_type = 'folder' AND a.target_id = ?`,
-        [req.user.companyId, doc.folder_id]
-      );
-    }
-  }
-
-  return ok(res, { own, inherited });
+  const rows = await accessReport.grantRows(req.user.companyId, targetType, targetId);
+  const manageCache = new Map();
+  const mayManage = async (type, id) => {
+    const key = `${type}:${id}`;
+    if (!manageCache.has(key)) manageCache.set(key, await mayManageAccess(req.user, type, id));
+    return manageCache.get(key);
+  };
+  const decorate = async (r) => ({ ...r, can_manage: await mayManage(r.target_type, r.target_id) });
+  const own = await Promise.all(rows.filter((r) => r.source === 'own').map(decorate));
+  const inherited = await Promise.all(rows.filter((r) => r.source !== 'own').map(decorate));
+  return ok(res, { own, inherited, can_manage: await mayManage(targetType, targetId) });
 }));
+
+/**
+ * GET /api/permissions/:targetType/:targetId/effective — every active user
+ * with the capabilities they actually hold on the target and why.
+ */
+router.get('/:targetType/:targetId/effective', requireModuleAccess('permissions'), asyncHandler(async (req, res) => {
+  const { targetType, targetId } = req.params;
+  if (!TARGET_TYPES.includes(targetType)) return fail(res, 'Invalid target type', 400);
+  if (!await ownsAll(req.user.companyId, TARGET_TABLES[targetType], targetId)) return fail(res, 'Not found', 404);
+  return ok(res, await accessReport.effectiveAccess(req.user.companyId, targetType, targetId));
+}));
+
+/** PUT /api/permissions/:aclId — change what an existing grant allows. */
+router.put(
+  '/:aclId',
+  requireModuleAccess('permissions', true),
+  [body('permissionLevel').isIn(PERMISSION_LEVELS), body('capabilities').optional({ nullable: true }).isArray()],
+  asyncHandler(async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
+    const [[row]] = await pool.query('SELECT * FROM document_acl WHERE id = ? AND company_id = ?', [req.params.aclId, req.user.companyId]);
+    if (!row) return fail(res, 'ACL entry not found', 404);
+    if (!await mayManageAccess(req.user, row.target_type, row.target_id)) return fail(res, 'You may not change access to this item', 403);
+    const capabilities = Array.isArray(req.body.capabilities)
+      ? [...new Set(req.body.capabilities)].filter((c) => aclService.CAPABILITIES.includes(c))
+      : null;
+    if (req.body.permissionLevel === 'custom' && !(capabilities && capabilities.length)) {
+      return fail(res, 'Pick at least one permission for a custom grant', 422);
+    }
+    await pool.query(
+      'UPDATE document_acl SET permission_level = ?, capabilities = ? WHERE id = ?',
+      [req.body.permissionLevel, capabilities && capabilities.length ? capabilities.join(',') : null, row.id]
+    );
+    await logAudit({
+      userId: req.user.id, action: 'Permission', recordType: row.target_type, recordId: row.target_id,
+      detail: `Changed ${row.principal_type} #${row.principal_id} from ${row.capabilities || row.permission_level} to ${capabilities && capabilities.length ? capabilities.join(', ') : req.body.permissionLevel}`, ip: req.ip,
+    });
+    return ok(res, null, 'Access updated');
+  })
+);
 
 /** POST /api/permissions/:targetType/:targetId — grant an ACL entry. */
 router.post(
@@ -146,8 +177,17 @@ router.post(
     if (!await mayManageAccess(req.user, targetType, targetId)) return fail(res, 'You may not change access to this item', 403);
     // Both the record/folder and the person or group must be this company's.
     if (!await ownsAll(req.user.companyId, TARGET_TABLES[targetType], targetId)) return fail(res, 'Not found', 404);
-    if (!await ownsAll(req.user.companyId, principalType === 'user' ? 'users' : 'groups', principalId)) {
+    const principalTable = { user: 'users', group: 'groups', department: 'departments' }[principalType];
+    if (!await ownsAll(req.user.companyId, principalTable, principalId)) {
       return fail(res, `Unknown ${principalType}`, 422);
+    }
+
+    const [[existing]] = await pool.query(
+      'SELECT id FROM document_acl WHERE company_id = ? AND target_type = ? AND target_id = ? AND principal_type = ? AND principal_id = ?',
+      [req.user.companyId, targetType, targetId, principalType, principalId]
+    );
+    if (existing) {
+      return fail(res, `This ${principalType} already has a grant here — edit it instead`, 409, { aclId: existing.id });
     }
 
     const [result] = await pool.query(

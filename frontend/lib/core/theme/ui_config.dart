@@ -172,6 +172,12 @@ const kUiFields = <UiField>[
   UiField.slider('cardElevation', 'Card shadow', UiSection.widgets, 0, 0, 12),
   UiField.toggle('kpiAccentBar', 'Accent bar on KPI tiles', UiSection.widgets, false),
   UiField.slider('kpiValueSize', 'KPI value size', UiSection.widgets, 28, 18, 44),
+  UiField.choice('progressStyle', 'Progress indicators', UiSection.widgets, 'both', [
+    ('linear', 'Linear bar'),
+    ('circular', 'Circle with percentage'),
+    ('both', 'Circle and bar'),
+  ], help: 'How uploads, OCR and document loading show progress'),
+  UiField.toggle('progressShowBytes', 'Show sizes and speed on progress', UiSection.widgets, true),
 
   // Dashboard widgets
   UiField.toggle('dash.kpis', 'KPI strip', UiSection.dashboard, true),

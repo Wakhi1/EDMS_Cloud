@@ -13,6 +13,7 @@ const { authenticate } = require('../middleware/auth.middleware');
 const { requireModuleAccess } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
 const { startWorkflowInstance } = require('../services/workflow.service');
+const aclService = require('../services/acl.service');
 const { ownsAll, firstForeignReference, unknownReferenceMessage } = require('../utils/companyScope');
 
 const router = express.Router();
@@ -282,12 +283,67 @@ router.delete('/:id', requireModuleAccess('workflow', 'delete'), asyncHandler(as
   return ok(res, null, 'Workflow deleted');
 }));
 
+/** The record's workflow run still in progress, if any. */
+async function runningInstance(documentId) {
+  const [[row]] = await pool.query(
+    `SELECT i.id, w.name FROM document_workflow_instances i JOIN workflows w ON w.id = i.workflow_id
+      WHERE i.document_id = ? AND i.status = 'in_progress' ORDER BY i.id DESC LIMIT 1`,
+    [documentId]
+  );
+  return row || null;
+}
+
+/**
+ * POST /api/workflow/:workflowId/start-bulk — { documentIds: [..] }
+ * Routes many records into a workflow straight from the repository.
+ * Records the caller can't view, that are disposed/archived, or that are
+ * already in a running workflow are skipped and reported back.
+ */
+router.post(
+  '/:workflowId/start-bulk',
+  requireModuleAccess('workflow', true),
+  [body('documentIds').isArray({ min: 1, max: 500 }), body('documentIds.*').isInt({ min: 1 })],
+  asyncHandler(async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
+    const { workflowId } = req.params;
+    const [[wf]] = await pool.query('SELECT id, name, is_active FROM workflows WHERE id = ? AND company_id = ?', [workflowId, req.user.companyId]);
+    if (!wf) return fail(res, 'Workflow not found', 404);
+    if (!wf.is_active) return fail(res, `Workflow "${wf.name}" is inactive`, 409);
+    const [[{ steps }]] = await pool.query('SELECT COUNT(*) AS steps FROM workflow_steps WHERE workflow_id = ?', [workflowId]);
+    if (!steps) return fail(res, 'Workflow has no steps configured', 400);
+
+    const ids = [...new Set(req.body.documentIds.map(Number))];
+    const [docs] = await pool.query('SELECT id, record_no, status FROM documents WHERE company_id = ? AND id IN (?)', [req.user.companyId, ids]);
+    const started = [];
+    const skipped = [];
+    for (const doc of docs) {
+      if (doc.status === 'disposed' || doc.status === 'archived') { skipped.push(`${doc.record_no}: ${doc.status}`); continue; }
+      // eslint-disable-next-line no-await-in-loop
+      if (!(await aclService.effectiveCapabilities(req.user, doc.id)).includes('view')) { skipped.push(`${doc.record_no}: no access`); continue; }
+      // eslint-disable-next-line no-await-in-loop
+      const running = await runningInstance(doc.id);
+      if (running) { skipped.push(`${doc.record_no}: already in "${running.name}"`); continue; }
+      // eslint-disable-next-line no-await-in-loop
+      const instanceId = await startWorkflowInstance({ workflowId: wf.id, documentId: doc.id, userId: req.user.id, ip: req.ip });
+      started.push({ documentId: doc.id, recordNo: doc.record_no, instanceId });
+    }
+    await logAudit({
+      userId: req.user.id, action: 'Edit', recordType: 'workflow', recordId: wf.id,
+      detail: `Routed ${started.length} record(s) to "${wf.name}"${skipped.length ? `, ${skipped.length} skipped` : ''}`, ip: req.ip,
+    });
+    return ok(res, { started: started.length, instances: started, skipped, missing: ids.length - docs.length }, `${started.length} record(s) routed`);
+  })
+);
+
 /** POST /api/workflow/:workflowId/start/:documentId — begins an instance at step 1. */
 router.post('/:workflowId/start/:documentId', requireModuleAccess('workflow', true), asyncHandler(async (req, res) => {
   const { workflowId, documentId } = req.params;
   if (!await ownsAll(req.user.companyId, 'workflows', workflowId) || !await ownsAll(req.user.companyId, 'documents', documentId)) {
     return fail(res, 'Workflow or record not found', 404);
   }
+  const running = await runningInstance(documentId);
+  if (running) return fail(res, `This record is already in the "${running.name}" workflow`, 409);
   try {
     const instanceId = await startWorkflowInstance({ workflowId, documentId, userId: req.user.id, ip: req.ip });
     return ok(res, { instanceId }, 'Workflow started', 201);

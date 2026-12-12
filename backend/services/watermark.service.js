@@ -28,7 +28,7 @@ async function activeWatermarkText() {
 
 async function watermarkPdf(plaintext) {
   try {
-    const pdfDoc = await PDFDocument.load(plaintext);
+    const pdfDoc = await PDFDocument.load(plaintext, { updateMetadata: false, ignoreEncryption: true });
     const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
     const text = await activeWatermarkText();
     const stamp = `${text} — ${new Date().toISOString()}`;
@@ -45,7 +45,7 @@ async function watermarkPdf(plaintext) {
         rotate: degrees(45),
       });
     }
-    return Buffer.from(await pdfDoc.save());
+    return Buffer.from(await pdfDoc.save({ objectsPerTick: 1000 }));
   } catch {
     // Not a parseable PDF (or already malformed) — serve the original
     // rather than failing the whole download over a cosmetic feature.

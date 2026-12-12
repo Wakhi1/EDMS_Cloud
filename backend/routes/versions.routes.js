@@ -13,10 +13,7 @@ const { requireModuleAccess } = require('../middleware/rbac.middleware');
 const upload = require('../middleware/upload.middleware');
 const { logAudit } = require('../services/audit.service');
 const aclService = require('../services/acl.service');
-const { envelopeEncryptFile } = require('../services/crypto.service');
-const storageService = require('../services/storage/storage.service');
-const ocrService = require('../services/ocr.service');
-const { countPages } = require('../services/pageCount.service');
+const { addDocumentVersion, RecordNotFoundError } = require('../services/document.service');
 
 const router = express.Router();
 router.use(authenticate);
@@ -43,58 +40,15 @@ router.post('/document/:documentId', requireModuleAccess('versions', 'create'), 
     return fail(res, 'You are not permitted to upload a new version of this record', 403);
   }
 
-  const ocrResult = await ocrService.extractText(req.file.buffer, req.file.mimetype, req.file.originalname);
-  const pages = await countPages(req.file.buffer, req.file.mimetype, req.file.originalname);
-
-  const conn = await pool.getConnection();
   try {
-    await conn.beginTransaction();
-
-    const [[doc]] = await conn.query('SELECT record_no FROM documents WHERE id = ? FOR UPDATE', [documentId]);
-    if (!doc) { await conn.rollback(); return fail(res, 'Record not found', 404); }
-
-    const [[maxVer]] = await conn.query('SELECT COALESCE(MAX(version_no), 0) AS maxVer FROM document_versions WHERE document_id = ?', [documentId]);
-    const nextVersion = Number(maxVer.maxVer) + 1;
-
-    const enc = envelopeEncryptFile(req.file.buffer);
-    const objectKey = `documents/${doc.record_no}/v${nextVersion}/${Date.now()}-${req.file.originalname}.enc`;
-    const uploadResult = await storageService.uploadEncrypted(objectKey, enc.encryptedFile, req.file.mimetype);
-
-    const [storageRow] = await conn.query(
-      `INSERT INTO document_storage_objects
-         (company_id, provider, bucket_or_container, object_key, region, content_type, size_bytes, is_encrypted, checksum_sha256)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-      [req.user.companyId, uploadResult.provider, uploadResult.bucket, uploadResult.objectKey, uploadResult.region,
-       req.file.mimetype, req.file.size, enc.checksumSha256]
-    );
-
-    await conn.query('UPDATE document_versions SET is_current = 0 WHERE document_id = ?', [documentId]);
-
-    const [version] = await conn.query(
-      `INSERT INTO document_versions
-         (company_id, document_id, version_no, file_name, mime_type, size_bytes, page_count, page_count_estimated, storage_object_id, ocr_text, is_current, created_by)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)`,
-      [req.user.companyId, documentId, nextVersion, req.file.originalname, req.file.mimetype, req.file.size, pages.count, pages.estimated ? 1 : 0, storageRow.insertId, ocrResult.text, req.user.id]
-    );
-
-    const [kek] = await conn.query('SELECT id FROM key_encryption_keys WHERE is_active = 1 LIMIT 1');
-    await conn.query(
-      `INSERT INTO document_encryption_keys
-         (company_id, document_version_id, key_encryption_key_id, algorithm, wrapped_dek, dek_iv, dek_auth_tag, file_iv, file_auth_tag)
-       VALUES (?, ?, ?, 'aes-256-gcm', ?, ?, ?, ?, ?)`,
-      [req.user.companyId, version.insertId, kek[0].id, enc.wrappedDek, enc.dekIv, enc.dekAuthTag, enc.fileIv, enc.fileAuthTag]
-    );
-
-    await conn.query('UPDATE documents SET current_version_id = ? WHERE id = ?', [version.insertId, documentId]);
-    await conn.commit();
-
-    await logAudit({ userId: req.user.id, action: 'Edit', recordType: 'document', recordId: documentId, detail: `New version v${nextVersion}`, ip: req.ip });
-    return ok(res, { versionId: version.insertId, versionNo: nextVersion }, 'New version uploaded', 201);
+    const result = await addDocumentVersion({
+      documentId, companyId: req.user.companyId, userId: req.user.id, ip: req.ip,
+      buffer: req.file.buffer, originalName: req.file.originalname, mimeType: req.file.mimetype,
+    });
+    return ok(res, result, 'New version uploaded', 201);
   } catch (err) {
-    await conn.rollback();
+    if (err instanceof RecordNotFoundError) return fail(res, 'Record not found', 404);
     throw err;
-  } finally {
-    conn.release();
   }
 }));
 

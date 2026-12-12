@@ -108,6 +108,17 @@ class WorkflowApi {
     _client.unwrap(response, (_) => null);
   }
 
+  /// POST /api/workflow/:id/start-bulk — routes many records at once.
+  /// Records already in a running workflow, archived, or not accessible are
+  /// skipped (each as "REC-NO: reason").
+  Future<({int started, List<String> skipped})> startBulk({required int workflowId, required List<int> documentIds}) async {
+    final response = await _client.post('/api/workflow/$workflowId/start-bulk', data: {'documentIds': documentIds});
+    return _client.unwrap(response, (data) {
+      final m = (data as Map?) ?? const {};
+      return (started: (m['started'] as num?)?.toInt() ?? 0, skipped: [for (final s in (m['skipped'] as List? ?? const [])) '$s']);
+    });
+  }
+
   Future<int> startInstance({required int workflowId, required int documentId}) async {
     final response = await _client.post('/api/workflow/$workflowId/start/$documentId');
     return _client.unwrap(response, (data) => (data as Map<String, dynamic>)['instanceId'] as int);

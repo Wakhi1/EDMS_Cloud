@@ -24,6 +24,7 @@ const { envelopeDecryptFile } = require('../services/crypto.service');
 const storageService = require('../services/storage/storage.service');
 const { watermarkPdf } = require('../services/watermark.service');
 const { getSettingBool } = require('../services/settings.service');
+const { contentDisposition } = require('../utils/contentDisposition');
 
 const router = express.Router();
 
@@ -62,7 +63,7 @@ router.post(
     if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
 
     const { documentId, expiresInHours } = req.body;
-    const [[doc]] = await pool.query('SELECT id, record_no, status FROM documents WHERE id = ?', [documentId]);
+    const [[doc]] = await pool.query('SELECT id, record_no, status FROM documents WHERE id = ? AND company_id = ?', [documentId, req.user.companyId]);
     if (!doc) return fail(res, 'Record not found', 404);
     if (doc.status === 'archived' || doc.status === 'disposed') return fail(res, 'Cannot share a record that is archived or disposed', 409);
     if (!(await aclService.effectiveCapabilities(req.user, doc.id)).includes('share')) {
@@ -82,14 +83,17 @@ router.post(
   })
 );
 
-/** DELETE /api/sharing/:id — revoke a link early. */
+/** DELETE /api/sharing/:id — revoke a link early (whoever may share the record, or the link's creator). */
 router.delete('/:id', authenticate, requireFeature('sharing'), requireModuleAccess('repository', true), asyncHandler(async (req, res) => {
-  const [[link]] = await pool.query('SELECT id, document_id, revoked_at FROM document_share_links WHERE id = ?', [req.params.id]);
+  const [[link]] = await pool.query(
+    'SELECT id, document_id, revoked_at, created_by FROM document_share_links WHERE id = ? AND company_id = ?',
+    [req.params.id, req.user.companyId]
+  );
   if (!link) return fail(res, 'Share link not found', 404);
   if (link.revoked_at) return fail(res, 'Link is already revoked', 409);
-  if (!await aclService.hasAccess(req.user.id, req.user.role, 'document', link.document_id, 'edit')) {
-    return fail(res, 'You do not have access to this record', 403);
-  }
+  const mayRevoke = link.created_by === req.user.id
+    || (await aclService.effectiveCapabilities(req.user, link.document_id)).includes('share');
+  if (!mayRevoke) return fail(res, 'You are not permitted to revoke links for this record', 403);
 
   await pool.query('UPDATE document_share_links SET revoked_at = NOW() WHERE id = ?', [req.params.id]);
   await logAudit({ userId: req.user.id, action: 'Permission', recordType: 'document', recordId: link.document_id, detail: 'Share link revoked', ip: req.ip });
@@ -159,8 +163,46 @@ router.get('/public/:token/content', asyncHandler(async (req, res) => {
   await logAudit({ action: 'Download', recordType: 'document', recordId: link.document_id, detail: `${link.record_no} downloaded via share link`, ip: req.ip });
 
   res.setHeader('Content-Type', row.mime_type);
-  res.setHeader('Content-Disposition', `inline; filename="${row.file_name}"`);
+  res.setHeader('Content-Disposition', contentDisposition(req.query.download === '1' ? 'attachment' : 'inline', row.file_name));
   return res.send(plaintext);
+}));
+
+const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/**
+ * GET /api/sharing/public/:token/view — no auth: a self-contained landing
+ * page for the recipient (record details, inline preview, download). This is
+ * the address desktop-created links point at, because only /api/... is sure
+ * to reach this app wherever it is hosted; the web app's #/s/:token page
+ * needs the web build served from the same origin.
+ */
+router.get('/public/:token/view', asyncHandler(async (req, res) => {
+  const { link, reason } = await loadValidLink(req.params.token);
+  const token = encodeURIComponent(req.params.token);
+  const message = link ? null : { not_found: 'This link is invalid.', revoked: 'This link has been revoked.', expired: 'This link has expired.', unavailable: 'This record is no longer available.' }[reason];
+  const body = link
+    ? `<header><div><div class="no">${escapeHtml(link.record_no)}</div><h1>${escapeHtml(link.title)}</h1>
+        <div class="meta">${escapeHtml(link.classification || '')} &middot; Link expires ${escapeHtml(new Date(link.expires_at).toLocaleString('en-GB', { dateStyle: 'medium', timeStyle: 'short' }))}</div></div>
+        <a class="btn" href="content?download=1">Download</a></header>
+       <iframe src="content" title="Document preview"></iframe>`
+    : `<div class="msg"><h1>Shared document</h1><p>${escapeHtml(message)}</p></div>`;
+
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; frame-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'");
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.status(link ? 200 : 404).send(`<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<base href="/api/sharing/public/${token}/"><title>${escapeHtml(link ? link.title : 'Shared document')} - Docsecure EDMS</title>
+<style>
+  html,body{margin:0;height:100%;font-family:Segoe UI,Roboto,Arial,sans-serif;background:#f4f5f7;color:#1d2433}
+  body{display:flex;flex-direction:column}
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 22px;background:#fff;border-bottom:1px solid #e1e4ea}
+  h1{font-size:18px;margin:2px 0}.no{font-size:12px;color:#6b7385;font-weight:600}.meta{font-size:12px;color:#6b7385}
+  .btn{background:#ffcb05;color:#1d2433;text-decoration:none;font-weight:600;padding:9px 18px;border-radius:8px;white-space:nowrap}
+  iframe{flex:1;border:0;width:100%;background:#fff}
+  .msg{margin:auto;text-align:center;background:#fff;padding:32px 40px;border-radius:12px;border:1px solid #e1e4ea}
+  footer{font-size:11px;color:#8a91a1;text-align:center;padding:6px}
+</style></head><body>${body}<footer>🔒 Shared securely with Docsecure EDMS</footer></body></html>`);
 }));
 
 module.exports = router;

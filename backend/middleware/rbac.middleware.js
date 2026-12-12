@@ -63,6 +63,25 @@ function requireModuleAccess(moduleName, action = 'view') {
 }
 
 /** 403 when a toggleable feature (e.g. sharing, comments) is turned off for the company. */
+/**
+ * Uploading documents. Normally a Capture & Scan permission; when the Capture
+ * module is turned off, uploading still works for anyone who may create in
+ * the Repository — so switching off scanning never switches off uploads.
+ * `action`: 'create' (default) or 'edit' (e.g. OCR preview tools).
+ */
+function requireUploadAccess(action = 'create') {
+  const viaCapture = requireModuleAccess('capture', action);
+  const viaRepository = requireModuleAccess('repository', 'create');
+  return async (req, res, next) => {
+    try {
+      const captureOn = await access.isModuleEnabled(req.user.companyId, 'capture');
+      return (captureOn ? viaCapture : viaRepository)(req, res, next);
+    } catch (err) {
+      return next(err);
+    }
+  };
+}
+
 function requireFeature(moduleName) {
   return async (req, res, next) => {
     try {
@@ -118,4 +137,4 @@ function requireHomeCompanyAdmin(req, res, next) {
   return isHomeCompanyAdmin(req.user) ? next() : denyDeployment(req, res);
 }
 
-module.exports = { allowRoles, requireModuleAccess, requireFeature, isHomeCompany, isHomeCompanyAdmin, requireHomeCompany, requireHomeCompanyAdmin };
+module.exports = { allowRoles, requireModuleAccess, requireUploadAccess, requireFeature, isHomeCompany, isHomeCompanyAdmin, requireHomeCompany, requireHomeCompanyAdmin };

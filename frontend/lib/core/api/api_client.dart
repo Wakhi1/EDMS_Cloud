@@ -78,10 +78,14 @@ class ApiClient {
     Options? options,
     bool silent403 = false,
     bool offline = true,
+    ProgressCallback? onReceiveProgress,
   }) async {
-    final cacheable = offline && (options?.responseType == null || options?.responseType == ResponseType.json);
+    final cacheable = offline && onReceiveProgress == null && (options?.responseType == null || options?.responseType == ResponseType.json);
     if (!cacheable) {
-      return _guard(() => _withRetry(() => dio.get<dynamic>(path, queryParameters: queryParameters, options: options)), silent403: silent403);
+      return _guard(
+        () => _withRetry(() => dio.get<dynamic>(path, queryParameters: queryParameters, options: options, onReceiveProgress: onReceiveProgress)),
+        silent403: silent403,
+      );
     }
     final key = OfflineCache.keyFor(path, queryParameters);
     // Identical GETs already in flight (several widgets watching the same
@@ -165,12 +169,12 @@ class ApiClient {
       e.type == DioExceptionType.connectionTimeout ||
       (e.type == DioExceptionType.unknown && e.response == null);
 
-  Future<Response<dynamic>> post(String path, {dynamic data, Options? options, bool silent403 = false}) {
-    return _guard(() => dio.post<dynamic>(path, data: data, options: options), silent403: silent403);
+  Future<Response<dynamic>> post(String path, {dynamic data, Options? options, bool silent403 = false, ProgressCallback? onSendProgress, CancelToken? cancelToken}) {
+    return _guard(() => dio.post<dynamic>(path, data: data, options: options, onSendProgress: onSendProgress, cancelToken: cancelToken), silent403: silent403);
   }
 
-  Future<Response<dynamic>> put(String path, {dynamic data, Options? options, bool silent403 = false}) {
-    return _guard(() => dio.put<dynamic>(path, data: data, options: options), silent403: silent403);
+  Future<Response<dynamic>> put(String path, {dynamic data, Options? options, bool silent403 = false, ProgressCallback? onSendProgress, CancelToken? cancelToken}) {
+    return _guard(() => dio.put<dynamic>(path, data: data, options: options, onSendProgress: onSendProgress, cancelToken: cancelToken), silent403: silent403);
   }
 
   Future<Response<dynamic>> delete(String path, {dynamic data, Options? options, bool silent403 = false}) {

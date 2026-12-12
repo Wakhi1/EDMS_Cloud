@@ -12,9 +12,9 @@ const { pool } = require('../config/db');
 const { ok, fail } = require('../utils/apiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middleware/auth.middleware');
-const { requireModuleAccess } = require('../middleware/rbac.middleware');
+const { requireModuleAccess, requireUploadAccess } = require('../middleware/rbac.middleware');
 const { logAudit } = require('../services/audit.service');
-const { generateIndexValues } = require('../services/recordIndex.service');
+const { generateIndexValues, topUpWhenUnmanaged } = require('../services/recordIndex.service');
 
 const router = express.Router();
 router.use(authenticate);
@@ -24,9 +24,11 @@ router.use(authenticate);
  * list for populating an upload flow's picker. Registered before /:id-style
  * routes per this codebase's established route-ordering discipline.
  */
-router.get('/available', requireModuleAccess('capture'), asyncHandler(async (req, res) => {
+router.get('/available', requireUploadAccess(), asyncHandler(async (req, res) => {
   const { documentTypeId } = req.query;
   if (!documentTypeId) return fail(res, 'documentTypeId is required', 400);
+  // Indexing module off → numbers are issued automatically.
+  await topUpWhenUnmanaged({ companyId: req.user.companyId, documentTypeId: Number(documentTypeId), userId: req.user.id, min: 25 });
 
   const [rows] = await pool.query(
     `SELECT id, index_value AS indexValue FROM record_indexes
@@ -36,13 +38,15 @@ router.get('/available', requireModuleAccess('capture'), asyncHandler(async (req
   return ok(res, rows);
 }));
 
-/** GET /api/record-indexes?documentTypeId=&status= — full admin list. */
+/** GET /api/record-indexes?documentTypeId=&status=&q=&limit= — admin list (newest first, up to 5000). */
 router.get('/', requireModuleAccess('indexing'), asyncHandler(async (req, res) => {
   const { documentTypeId, status } = req.query;
+  const limit = Math.min(Math.max(Number(req.query.limit) || 1000, 1), 5000);
   const clauses = ['ri.company_id = ?'];
   const params = [req.user.companyId];
   if (documentTypeId) { clauses.push('ri.document_type_id = ?'); params.push(documentTypeId); }
   if (status) { clauses.push('ri.status = ?'); params.push(status); }
+  if (req.query.q) { clauses.push('ri.index_value LIKE ?'); params.push(`%${String(req.query.q).slice(0, 60)}%`); }
 
   const [rows] = await pool.query(
     `SELECT ri.id, ri.document_type_id AS documentTypeId, dt.name AS documentTypeName, ri.index_value AS indexValue,
@@ -51,8 +55,8 @@ router.get('/', requireModuleAccess('indexing'), asyncHandler(async (req, res) =
      FROM record_indexes ri
      JOIN document_types dt ON dt.id = ri.document_type_id
      LEFT JOIN documents d ON d.id = ri.used_by_document_id
-     WHERE ${clauses.join(' AND ')} ORDER BY ri.id DESC LIMIT 500`,
-    params
+     WHERE ${clauses.join(' AND ')} ORDER BY ri.id DESC LIMIT ?`,
+    [...params, limit]
   );
   return ok(res, rows);
 }));
@@ -61,7 +65,7 @@ router.get('/', requireModuleAccess('indexing'), asyncHandler(async (req, res) =
 router.post(
   '/generate',
   requireModuleAccess('indexing', 'create'),
-  [body('documentTypeId').isInt(), body('count').isInt({ min: 1, max: 500 })],
+  [body('documentTypeId').isInt(), body('count').isInt({ min: 1, max: 10000 })],
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
@@ -72,13 +76,16 @@ router.post(
 
     const values = await generateIndexValues(type.code, Number(count));
     const rows = values.map((v) => [req.user.companyId, documentTypeId, v, req.user.id]);
-    await pool.query('INSERT INTO record_indexes (company_id, document_type_id, index_value, created_by) VALUES ?', [rows]);
+    for (let i = 0; i < rows.length; i += 1000) {
+      // eslint-disable-next-line no-await-in-loop
+      await pool.query('INSERT INTO record_indexes (company_id, document_type_id, index_value, created_by) VALUES ?', [rows.slice(i, i + 1000)]);
+    }
 
     await logAudit({
       userId: req.user.id, action: 'Create', recordType: 'record_index', recordId: documentTypeId,
       detail: `Generated ${values.length} indexes for ${type.name}`, ip: req.ip,
     });
-    return ok(res, { generated: values }, `${values.length} indexes generated`, 201);
+    return ok(res, { generated: values.length > 500 ? [...values.slice(0, 3), '…', ...values.slice(-3)] : values, count: values.length, first: values[0], last: values[values.length - 1] }, `${values.length} indexes generated`, 201);
   })
 );
 

@@ -24,6 +24,7 @@ const kModuleAllowedRoles = <String, List<String>>{
     'Internal Auditor',
   ],
   'capture': ['Records Officer', 'System Administrator'],
+  'upload': ['Records Officer', 'System Administrator'],
   'versions': ['Records Officer', 'Records Manager', 'System Administrator'],
   'permissions': ['Records Manager', 'System Administrator'],
   'approvals': ['Approving Manager', 'Finance Officer', 'System Administrator'],

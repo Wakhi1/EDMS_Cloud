@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../core/access/access.dart';
 import '../../../core/models/document_type_row.dart';
 import '../../../core/models/folder_row.dart';
 import '../../../core/models/retention_class_row.dart';
@@ -12,6 +13,9 @@ import '../../../core/router/route_paths.dart';
 import '../../../core/theme/pspf_tokens.dart';
 import '../../../core/theme/ui_config.dart';
 import '../../../core/utils/mime_type.dart';
+import '../../../core/widgets/progress_view.dart';
+import '../../clients/checklists/checklist_link_dialog.dart';
+import '../../clients/clients_data.dart';
 import '../../departments/providers/departments_providers.dart';
 import '../../integrations/providers/integrations_providers.dart';
 import '../../repository/providers/repository_providers.dart';
@@ -136,6 +140,7 @@ class SmartUploadScreen extends ConsumerWidget {
                   ),
           ),
           if (rows.isNotEmpty) ...[
+            _BatchProgress(rows: rows),
             const SizedBox(height: 10),
             Row(
               children: [
@@ -259,6 +264,20 @@ String _folderRetentionLabel(List<FolderRow> folders, int? folderId) {
 
 /// Batch-wide folder / type / classification / retention. New files take these;
 /// "Apply to all" pushes them onto files already in the list.
+/// Clients offered for linking; empty when the user can't see the Clients
+/// module (the field is then hidden) or the list can't be read.
+final _uploadClientsProvider = FutureProvider.autoDispose<List<ClientRow>>((ref) async {
+  if (!ref.watch(accessProvider).can('clients')) return const <ClientRow>[];
+  try {
+    final list = await ref.watch(clientsApiProvider).list();
+    return [...list]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+  } catch (_) {
+    return const <ClientRow>[];
+  }
+});
+
+List<(int?, String)> _clientItems(List<ClientRow> clients) => [(null, 'No client'), for (final c in clients) (c.id, c.displayName)];
+
 class _DefaultsBar extends ConsumerWidget {
   const _DefaultsBar({required this.types, required this.folders, required this.hasRows});
 
@@ -272,6 +291,7 @@ class _DefaultsBar extends ConsumerWidget {
     final d = ref.watch(uploadDefaultsProvider);
     final retentionClasses = ref.watch(retentionClassesProvider).valueOrNull ?? const <RetentionClassRow>[];
     final departments = ref.watch(departmentsListProvider).valueOrNull ?? const [];
+    final clients = ref.watch(_uploadClientsProvider).valueOrNull ?? const <ClientRow>[];
     void set(UploadDefaults next) {
       ref.read(uploadDefaultsProvider.notifier).state = next;
       // Fill any empty fields right away; overwriting is the explicit button.
@@ -345,10 +365,31 @@ class _DefaultsBar extends ConsumerWidget {
               ),
             ),
           ),
+          // Shown to anyone who can see Clients, even before any exist, so the option is discoverable.
+          if (ref.watch(accessProvider).can('clients'))
+            SizedBox(
+              width: 260,
+              child: Tooltip(
+                message: 'Client these records are filed under — they show on the client\'s page and in the Client filter.',
+                child: _CompactSelect<int?>(
+                  label: 'Client',
+                  value: clients.any((c) => c.id == d.clientId) ? d.clientId : null,
+                  items: _clientItems(clients),
+                  onChanged: (v) => set(d.copyWith(clientId: () => v)),
+                ),
+              ),
+            ),
           if (hasRows)
-            TextButton(
-              onPressed: () => ref.read(uploadQueueProvider.notifier).applyDefaults(overwrite: true),
-              child: const Text('Apply to every file', style: TextStyle(fontSize: 12)),
+            Tooltip(
+              message: 'Overwrite folder, type, access, retention, department and client on every file not yet registered',
+              child: FilledButton.tonalIcon(
+                onPressed: () {
+                  ref.read(uploadQueueProvider.notifier).applyDefaults(overwrite: true);
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Applied to every file in the queue.')));
+                },
+                icon: const Icon(Icons.done_all, size: 16),
+                label: const Text('Apply to all files', style: TextStyle(fontSize: 12)),
+              ),
             ),
         ],
       ),
@@ -413,7 +454,7 @@ const _kColFile = 5;
 const _kColType = 3;
 const _kColIndex = 3;
 const _kColFolder = 4;
-const _kStatusWidth = 150.0;
+const _kStatusWidth = 210.0;
 
 class _QueueHeader extends StatelessWidget {
   const _QueueHeader();
@@ -544,7 +585,7 @@ class _UploadRowTileState extends ConsumerState<_UploadRowTile> {
           const SizedBox(width: 8),
           SizedBox(
             width: _kStatusWidth,
-            child: _RowStatus(row: row),
+            child: _RowStatus(row: row, folders: widget.folders),
           ),
           IconButton(
             tooltip: _expanded ? 'Hide details' : 'More details',
@@ -660,6 +701,21 @@ class _UploadRowTileState extends ConsumerState<_UploadRowTile> {
                           onChanged: locked ? null : (v) => notifier.updateField(row.localId, departmentId: () => v),
                         ),
                       ),
+                      if (ref.watch(accessProvider).can('clients'))
+                        SizedBox(
+                          width: 260,
+                          child: Builder(builder: (context) {
+                            final clients = ref.watch(_uploadClientsProvider).valueOrNull ?? const <ClientRow>[];
+                            return _CompactSelect<int?>(
+                              label: 'Client',
+                              value: clients.any((c) => c.id == row.clientId) ? row.clientId : null,
+                              items: _clientItems(clients),
+                              onChanged: locked ? null : (v) => notifier.updateField(row.localId, clientId: () => v),
+                            );
+                          }),
+                        ),
+                      if (ref.watch(accessProvider).can('clients'))
+                        _ChecklistChooser(row: row, locked: row.status == UploadRowStatus.committed && !row.checklistFailed),
                       if (row.confidence != null)
                         Padding(
                           padding: const EdgeInsets.only(top: 6),
@@ -776,52 +832,171 @@ class _IndexSelect extends ConsumerWidget {
   }
 }
 
-class _RowStatus extends StatelessWidget {
-  const _RowStatus({required this.row});
+/// One row's stage: upload % → reading → ready / needs … → registering →
+/// registered (+ background OCR %), each failure with a Retry button that
+/// picks up from the failed stage (an upload resumes where it stopped).
+class _RowStatus extends ConsumerWidget {
+  const _RowStatus({required this.row, required this.folders});
 
   final UploadRow row;
+  final List<FolderRow> folders;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.tokens;
-    Widget spinner(String text) => Row(
-      children: [
-        SizedBox(height: 12, width: 12, child: CircularProgressIndicator(strokeWidth: 2, color: tokens.acc)),
-        const SizedBox(width: 6),
-        Text(text, style: TextStyle(fontSize: 11.5, color: tokens.ink2)),
-      ],
-    );
-    Widget label(IconData icon, String text, Color color) => Row(
-      children: [
+    final notifier = ref.read(uploadQueueProvider.notifier);
+    Widget label(IconData icon, String text, Color color, {String? tooltip}) => Tooltip(
+      message: tooltip ?? text,
+      child: Row(children: [
         Icon(icon, size: 14, color: color),
         const SizedBox(width: 5),
-        Expanded(
-          child: Text(
-            text,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 11.5, color: color),
-          ),
-        ),
-      ],
+        Expanded(child: Text(text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11.5, color: color))),
+      ]),
     );
+    Widget failed(String stage) => Row(children: [
+      Expanded(child: label(Icons.error_outline, '$stage failed', tokens.bad, tooltip: row.error ?? row.ocrError ?? row.checklistNote ?? 'Failed')),
+      TextButton(
+        style: TextButton.styleFrom(visualDensity: VisualDensity.compact, padding: const EdgeInsets.symmetric(horizontal: 6)),
+        onPressed: () => notifier.retry(row.localId, folders: folders),
+        child: const Text('Retry', style: TextStyle(fontSize: 11.5)),
+      ),
+    ]);
+    Widget progress(double? value, String text, {String? detail, Color? color}) =>
+        ProgressView(compact: true, value: value, label: text, detail: detail, color: color);
 
     switch (row.status) {
       case UploadRowStatus.queued:
-        return Text('Queued', style: TextStyle(fontSize: 11.5, color: tokens.ink2));
+        return row.uploadId != null ? progress(null, 'Reading…') : Text('Waiting to upload', style: TextStyle(fontSize: 11.5, color: tokens.ink2));
+      case UploadRowStatus.uploading:
+        final started = row.uploadStartedMs;
+        final seconds = started == null ? 0 : (DateTime.now().millisecondsSinceEpoch - started) / 1000;
+        return progress(
+          row.uploadFraction,
+          'Uploading',
+          detail: ProgressView.bytesDetail(context, row.uploadSent, row.bytes.length, bytesPerSecond: seconds > 1 ? row.uploadSent / seconds : null),
+        );
+      case UploadRowStatus.uploadFailed:
+        return failed('Upload');
       case UploadRowStatus.recognizing:
-        return spinner('Reading file…');
-      case UploadRowStatus.committing:
-        return spinner('Registering…');
-      case UploadRowStatus.committed:
-        return label(Icons.check_circle, 'Registered', tokens.ok);
+        return progress(null, 'Analysing…', detail: 'Reading text for suggestions');
       case UploadRowStatus.recognitionFailed:
+        return failed('Analysis');
+      case UploadRowStatus.committing:
+        return progress(null, 'Registering…');
       case UploadRowStatus.commitFailed:
-        return Tooltip(message: row.error ?? 'Failed', child: label(Icons.error_outline, row.error ?? 'Failed', tokens.bad));
+        return failed('Registering');
       case UploadRowStatus.recognized:
         final missing = row.missing;
         return missing.isEmpty ? label(Icons.check, 'Ready', tokens.ok) : label(Icons.info_outline, 'Needs ${missing.join(', ')}', tokens.warn);
+      case UploadRowStatus.committed:
+        if (row.checklistFailed) return failed('Checklist filing');
+        return switch (row.ocrStatus) {
+          'queued' => progress(0, 'Registered · OCR queued', color: tokens.ok),
+          'running' => progress(
+              row.ocrProgress / 100,
+              'Registered · OCR',
+              detail: row.ocrPagesTotal != null ? 'Page ${row.ocrPagesDone} of ${row.ocrPagesTotal}' : null,
+              color: tokens.ok,
+            ),
+          'failed' => failed('OCR'),
+          'done' => label(Icons.check_circle, 'Registered · text read', tokens.ok, tooltip: row.checklistNote),
+          _ => label(Icons.check_circle, 'Registered', tokens.ok, tooltip: row.checklistNote),
+        };
     }
+  }
+}
+
+/// The batch at a glance: bytes uploaded across all files, and how many
+/// files are registered and OCR'd.
+class _BatchProgress extends StatelessWidget {
+  const _BatchProgress({required this.rows});
+
+  final List<UploadRow> rows;
+
+  @override
+  Widget build(BuildContext context) {
+    final uploading = rows.where((r) => r.status == UploadRowStatus.uploading || (r.status == UploadRowStatus.queued && r.uploadId == null)).toList();
+    final ocr = rows.where((r) => r.ocrStatus != null).toList();
+    final committing = rows.where((r) => r.status == UploadRowStatus.committing).length;
+    if (uploading.isEmpty && committing == 0 && !ocr.any((r) => r.ocrActive)) return const SizedBox.shrink();
+    final total = rows.fold<int>(0, (s, r) => s + r.bytes.length);
+    final sent = rows.fold<int>(0, (s, r) => s + (r.uploadId != null || r.status.index >= UploadRowStatus.recognizing.index ? r.bytes.length : r.uploadSent));
+    final ocrDone = ocr.fold<int>(0, (s, r) => s + (r.ocrStatus == 'done' || r.ocrStatus == 'failed' ? 100 : r.ocrProgress));
+    return Padding(
+      padding: const EdgeInsets.only(top: 10),
+      child: Wrap(spacing: 24, runSpacing: 8, children: [
+        if (uploading.isNotEmpty)
+          SizedBox(
+            width: 320,
+            child: ProgressView(
+              compact: true,
+              value: total == 0 ? null : sent / total,
+              label: 'Uploading ${uploading.length} file${uploading.length == 1 ? '' : 's'}',
+              detail: ProgressView.bytesDetail(context, sent, total),
+            ),
+          ),
+        if (committing > 0) SizedBox(width: 220, child: ProgressView(compact: true, value: null, label: 'Registering $committing…')),
+        if (ocr.any((r) => r.ocrActive))
+          SizedBox(
+            width: 320,
+            child: ProgressView(
+              compact: true,
+              value: ocr.isEmpty ? null : ocrDone / (ocr.length * 100),
+              label: 'OCR · ${ocr.where((r) => r.ocrStatus == 'done').length} of ${ocr.length} done',
+              detail: 'Runs on the server — you can leave this page',
+            ),
+          ),
+      ]),
+    );
+  }
+}
+
+/// Details → file the record under a client checklist item once registered.
+class _ChecklistChooser extends ConsumerWidget {
+  const _ChecklistChooser({required this.row, required this.locked});
+
+  final UploadRow row;
+  final bool locked;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.tokens;
+    final target = row.checklist;
+    final text = target == null
+        ? 'Not filed under a checklist'
+        : target.itemLabel == null
+            ? 'Client: ${target.clientName}'
+            : '${target.clientName} → ${target.itemLabel}${target.fileName != null ? ' as "${target.fileName}"' : ''}';
+    return SizedBox(
+      width: 420,
+      child: Row(children: [
+        Icon(Icons.checklist_rtl, size: 16, color: tokens.ink2),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+            if (row.checklistNote != null)
+              Text(row.checklistNote!, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 11, color: row.checklistFailed ? tokens.bad : tokens.ok)),
+          ]),
+        ),
+        TextButton(
+          onPressed: locked
+              ? null
+              : () async {
+                  final picked = await ChecklistLinkDialog.show(context, initialClientId: row.clientId, title: 'File "${row.fileName}" under a client');
+                  if (picked != null) ref.read(uploadQueueProvider.notifier).setChecklistTarget(row.localId, picked);
+                },
+          child: Text(target == null ? 'Choose checklist…' : 'Change…', style: const TextStyle(fontSize: 12)),
+        ),
+        if (target != null && !locked)
+          IconButton(
+            tooltip: 'Clear',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close, size: 14),
+            onPressed: () => ref.read(uploadQueueProvider.notifier).setChecklistTarget(row.localId, null),
+          ),
+      ]),
+    );
   }
 }
 

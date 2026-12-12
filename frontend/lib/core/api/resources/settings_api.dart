@@ -5,7 +5,16 @@ import '../endpoints.dart';
 
 /// GET /api/settings/scanning — readable by every signed-in user (the Scan
 /// dialog needs it), unlike the admin-only full settings list.
-typedef ScanningSettings = ({String ocrEngine, String ocrLanguage, String scanBridgeUrl, bool serverNaps2Installed});
+typedef ScanningSettings = ({
+  String ocrEngine,
+  String ocrLanguage,
+  String scanBridgeUrl,
+  bool serverNaps2Installed,
+  bool ocrOnUpload,
+  bool ocrManualEnabled,
+  int uploadMaxMb,
+  bool checklistAutoRename,
+});
 
 /// Mirrors backend/routes/settings.routes.js.
 class SettingsApi {
@@ -45,6 +54,10 @@ class SettingsApi {
         ocrLanguage: map['ocrLanguage'] as String? ?? 'eng',
         scanBridgeUrl: map['scanBridgeUrl'] as String? ?? 'http://127.0.0.1:7820',
         serverNaps2Installed: map['serverNaps2Installed'] == true,
+        ocrOnUpload: map['ocrOnUpload'] != false,
+        ocrManualEnabled: map['ocrManualEnabled'] != false,
+        uploadMaxMb: (map['uploadMaxMb'] as num?)?.toInt() ?? 500,
+        checklistAutoRename: map['checklistAutoRename'] == true,
       );
     });
   }

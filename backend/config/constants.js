@@ -6,7 +6,7 @@
 module.exports = {
   PERMISSION_LEVELS: ['view', 'comment', 'edit', 'approve', 'full_control', 'custom'],
   TARGET_TYPES: ['folder', 'document'],
-  PRINCIPAL_TYPES: ['user', 'group'],
+  PRINCIPAL_TYPES: ['user', 'group', 'department'],
   DOCUMENT_STATUS: [
     'draft', 'pending_approval', 'approved', 'rejected',
     'declared_final', 'archived', 'disposed',

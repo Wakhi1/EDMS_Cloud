@@ -34,6 +34,7 @@ import '../providers/watermark_template_providers.dart';
 import 'widgets/add_index_dialog.dart';
 import 'widgets/add_watermark_template_dialog.dart';
 import 'widgets/appearance_settings_tab.dart';
+import 'widgets/clients_settings_tab.dart';
 import 'widgets/feature_flags_tab.dart';
 import 'widgets/generate_indexes_dialog.dart';
 import 'widgets/license_settings_tab.dart';
@@ -68,6 +69,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     (Icons.palette_outlined, 'Appearance', 'Design system, layout, corners, sizes, drawers and widgets — applies instantly'),
     (Icons.draw_outlined, 'My signature', 'Used when approving with a signature'),
     (Icons.tag, 'Record numbers', 'Numbers uploads are filed under'),
+    (Icons.business_center_outlined, 'Clients', 'Client types, KYC checklists each type starts with, and identifiers used for fraud checks'),
     (Icons.water_drop_outlined, 'Watermarks', 'Text stamped on downloads'),
     (Icons.document_scanner_outlined, 'OCR & scanning', 'Default OCR engine and the NAPS2 scanner bridge'),
     (Icons.toggle_on_outlined, 'Feature flags', 'Turn whole modules off for this organisation without affecting the others'),
@@ -80,6 +82,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _AppearanceTab(),
     _SignatureTab(),
     _IndexingTab(),
+    ClientsSettingsTab(),
     _WatermarksTab(),
     OcrScanningSettingsTab(),
     FeatureFlagsTab(),
@@ -799,9 +802,11 @@ class _IndexingTab extends ConsumerWidget {
     final result = await GenerateIndexesDialog.show(context, types: types);
     if (result == null) return;
     try {
-      final values = await ref.read(recordIndexesApiProvider).generate(documentTypeId: result.documentTypeId, count: result.count);
+      final made = await ref.read(recordIndexesApiProvider).generate(documentTypeId: result.documentTypeId, count: result.count);
       ref.invalidate(recordIndexListProvider);
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${values.length} indexes generated.')));
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('${made.count} record numbers generated: ${made.first} … ${made.last}.')));
+      }
     } on ApiException catch (e) {
       if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
     }

@@ -30,6 +30,18 @@ class ApprovalsApi {
     _client.unwrap(response, (_) => null);
   }
 
+  /// Administrators: every pending step in the organisation (GET /api/approvals?scope=all).
+  Future<List<Map<String, dynamic>>> allQueues() async {
+    final response = await _client.get(Endpoints.approvals, queryParameters: {'scope': 'all'});
+    return _client.unwrapList(response, (m) => m);
+  }
+
+  /// Administrators: hand a pending step to another user.
+  Future<void> reassign(int approvalId, {required int userId, required String reason}) async {
+    final response = await _client.post('${Endpoints.approvals}/$approvalId/reassign', data: {'userId': userId, 'reason': reason});
+    _client.unwrap(response, (_) => null);
+  }
+
   Future<void> reject(int approvalId, {String? comment}) async {
     final response = await _client.post(
       '${Endpoints.approvals}/$approvalId/reject',

@@ -12,6 +12,7 @@ const { requireModuleAccess } = require('../middleware/rbac.middleware');
 const { verifyChain, logAudit } = require('../services/audit.service');
 const { getSettingInt } = require('../services/settings.service');
 const { toCsv, toXlsxBuffer, toPdfBuffer } = require('../utils/exportTable');
+const { getHomeBrandingWithLogo } = require('../services/branding.service');
 
 const AUDIT_EXPORT_HEADERS = ['id', 'created_at', 'user_name', 'action', 'record_type', 'record_id', 'detail', 'ip_address'];
 
@@ -101,7 +102,15 @@ router.get('/export.xlsx', asyncHandler(async (req, res) => {
 /** GET /api/audit/export.pdf — same filters/limit as export.csv, one printable table. */
 router.get('/export.pdf', asyncHandler(async (req, res) => {
   const rows = await fetchAuditExportRows(req.query, req.user.companyId);
-  const buffer = await toPdfBuffer('Audit Trail Export', [{ title: 'Audit log', headers: AUDIT_EXPORT_HEADERS, rows }]);
+  const { branding, logo } = await getHomeBrandingWithLogo();
+  const buffer = await toPdfBuffer('Audit Trail', [{ title: 'Audit log', note: `${rows.length.toLocaleString('en-GB')} entries, newest first`, headers: AUDIT_EXPORT_HEADERS, rows }], {
+    orientation: 'landscape',
+    branding, logo,
+    generatedBy: req.user.fullName,
+    classification: 'Confidential',
+    subtitle: [req.query.from && req.query.to ? `${req.query.from} to ${req.query.to}` : 'All dates', req.query.action ? `Action: ${req.query.action}` : null]
+      .filter(Boolean).join('  ·  '),
+  });
 
   await logAudit({ userId: req.user.id, action: 'Download', recordType: 'audit_log', recordId: 'export', detail: `${rows.length} rows (pdf)`, ip: req.ip });
 

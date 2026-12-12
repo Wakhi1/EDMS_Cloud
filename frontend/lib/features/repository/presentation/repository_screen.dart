@@ -21,8 +21,13 @@ import '../../../core/widgets/result_dialog.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../../core/widgets/storage_location_icon.dart';
 import '../../clients/clients_data.dart';
+import '../../sharing/presentation/sharing_screen.dart' show shareDocument;
 import '../providers/repository_providers.dart';
 import 'edit_document_dialog.dart';
+import 'folder_properties_dialog.dart';
+import '../../clients/checklists/checklist_link_dialog.dart';
+import '../../ocr/ocr_jobs.dart';
+import 'repository_extras.dart';
 import 'widgets/create_folder_dialog.dart';
 import '../../../core/widgets/controlled_scrollbar.dart';
 
@@ -225,7 +230,7 @@ class _DrillDownBar extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final filters = ref.watch(repositoryFiltersProvider);
-    if (!filters.hasDrillDown && filters.status == null) return const SizedBox.shrink();
+    if (!filters.hasDrillDown && filters.status == null && filters.advancedCount == 0 && !filters.includeSubfolders) return const SizedBox.shrink();
     final docs = ref.watch(repositoryDocumentsProvider).valueOrNull;
     final tokens = context.tokens;
     final labels = <String>[
@@ -239,6 +244,7 @@ class _DrillDownBar extends ConsumerWidget {
         if (filters.departmentId != null) 'Department #${filters.departmentId}',
         if (filters.ownerId != null) 'Owner #${filters.ownerId}',
       ],
+      ...activeFilterLabels(ref, filters).where((l) => !(filters.entityLabel == null && filters.departmentId != null && l.startsWith('Department:'))),
     ];
     return Padding(
       padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
@@ -275,12 +281,18 @@ class _DrillDownBar extends ConsumerWidget {
               const SizedBox(width: 6),
             ],
             TextButton.icon(
+              onPressed: () => RepositoryFilterDialog.show(context),
+              icon: const Icon(Icons.tune, size: 16),
+              label: const Text('Edit filters'),
+            ),
+            TextButton.icon(
               onPressed: () {
-                ref.read(repositoryFiltersProvider.notifier).state = const RepositoryFilters();
+                final current = ref.read(repositoryFiltersProvider);
+                ref.read(repositoryFiltersProvider.notifier).state = RepositoryFilters(folderId: current.folderId, q: current.q);
                 if (GoRouterState.of(context).uri.queryParameters.isNotEmpty) context.go(RoutePaths.repository);
               },
               icon: const Icon(Icons.close, size: 16),
-              label: const Text('Clear filter'),
+              label: const Text('Clear filters'),
             ),
           ],
         ),
@@ -425,19 +437,44 @@ class _FilterBarState extends ConsumerState<_FilterBar> {
   final _controller = TextEditingController();
 
   @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 240,
-      height: 32,
-      child: TextField(
-        controller: _controller,
-        style: const TextStyle(fontSize: 13),
-        decoration: const InputDecoration(isDense: true, hintText: 'Filter this folder…', prefixIcon: Icon(Icons.search, size: 16)),
-        onSubmitted: (q) {
-          final filters = ref.read(repositoryFiltersProvider);
-          ref.read(repositoryFiltersProvider.notifier).state = filters.copyWith(q: q);
-        },
-      ),
+    final count = ref.watch(repositoryFiltersProvider.select((f) => f.advancedCount));
+    final recycleBin = ref.watch(repositoryRecycleBinProvider);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        SizedBox(
+          width: 240,
+          height: 32,
+          child: TextField(
+            controller: _controller,
+            style: const TextStyle(fontSize: 13),
+            decoration: const InputDecoration(isDense: true, hintText: 'Filter this folder…', prefixIcon: Icon(Icons.search, size: 16)),
+            onSubmitted: (q) {
+              final filters = ref.read(repositoryFiltersProvider);
+              ref.read(repositoryFiltersProvider.notifier).state = filters.copyWith(q: q);
+            },
+          ),
+        ),
+        if (!recycleBin) ...[
+          const SizedBox(width: 6),
+          Badge(
+            isLabelVisible: count > 0,
+            label: Text('$count'),
+            child: OutlinedButton.icon(
+              onPressed: () => RepositoryFilterDialog.show(context),
+              icon: const Icon(Icons.tune, size: 16),
+              label: const Text('Filters'),
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -749,7 +786,7 @@ class _FolderTree extends ConsumerWidget {
   }
 }
 
-class _FolderRow extends ConsumerWidget {
+class _FolderRow extends ConsumerStatefulWidget {
   const _FolderRow({
     required this.label,
     required this.selected,
@@ -775,20 +812,34 @@ class _FolderRow extends ConsumerWidget {
   final bool collapsed;
   final VoidCallback? onToggleCollapse;
 
-  Future<void> _rename(BuildContext context, WidgetRef ref) async {
+  @override
+  ConsumerState<_FolderRow> createState() => _FolderRowState();
+}
+
+class _FolderRowState extends ConsumerState<_FolderRow> {
+  /// The row actions only show while the pointer is over the row; opening
+  /// the ⋮ menu moves the pointer onto the menu, which used to remove the
+  /// button — and with it the menu's onSelected, so Rename never ran.
+  /// Kept visible while the menu is open.
+  bool _menuOpen = false;
+
+  String get label => widget.label;
+  int? get folderId => widget.folderId;
+
+  Future<void> _rename() async {
     final newName = await ConfirmDialog.show(context, title: 'Rename "$label"', fieldLabel: 'Folder name', initialFieldValue: label, okLabel: 'Rename');
     if (newName == null || newName.trim().isEmpty || newName.trim() == label) return;
 
     try {
       await ref.read(foldersApiProvider).update(folderId!, name: newName.trim());
       ref.invalidate(foldersProvider);
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Folder renamed.')));
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Folder renamed.')));
     } on ApiException catch (e) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+      if (mounted) await ResultDialog.showError(context, e.message);
     }
   }
 
-  Future<void> _delete(BuildContext context, WidgetRef ref) async {
+  Future<void> _delete() async {
     final confirmed = await ConfirmDialog.show(
       context,
       title: 'Delete "$label"?',
@@ -801,15 +852,44 @@ class _FolderRow extends ConsumerWidget {
     try {
       await ref.read(foldersApiProvider).delete(folderId!);
       ref.invalidate(foldersProvider);
-      if (context.mounted) await ResultDialog.showSuccess(context, 'Folder deleted.');
+      if (mounted) await ResultDialog.showSuccess(context, 'Folder deleted.');
     } on ApiException catch (e) {
-      if (context.mounted) await ResultDialog.showError(context, e.message);
+      if (mounted) await ResultDialog.showError(context, e.message);
+    }
+  }
+
+  Future<void> _contextMenu(Offset at) async {
+    final v = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromLTRB(at.dx, at.dy, at.dx, at.dy),
+      items: const [
+        PopupMenuItem(value: 'rename', child: Text('Rename')),
+        PopupMenuItem(value: 'properties', child: Text('Properties')),
+        PopupMenuItem(value: 'access', child: Text('Manage access')),
+        PopupMenuDivider(),
+        PopupMenuItem(value: 'delete', child: Text('Delete')),
+      ],
+    );
+    if (!mounted || v == null) return;
+    switch (v) {
+      case 'rename':
+        await _rename();
+      case 'properties':
+        await FolderPropertiesDialog.show(context, folderId!);
+      case 'access':
+        context.go('/permissions/folder/$folderId');
+      case 'delete':
+        await _delete();
     }
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final tokens = context.tokens;
+    final selected = widget.selected;
+    final indent = widget.indent;
+    final hasChildren = widget.hasChildren;
+    final storageProviders = widget.storageProviders;
 
     Widget row({bool hovering = false, bool pointerOver = false}) => Container(
       padding: EdgeInsets.fromLTRB(10 + indent * 12, 6, 4, 6),
@@ -826,8 +906,8 @@ class _FolderRow extends ConsumerWidget {
             width: 16,
             child: hasChildren
                 ? InkWell(
-                    onTap: onToggleCollapse,
-                    child: Icon(collapsed ? Icons.chevron_right : Icons.expand_more, size: 15, color: tokens.ink2),
+                    onTap: widget.onToggleCollapse,
+                    child: Icon(widget.collapsed ? Icons.chevron_right : Icons.expand_more, size: 15, color: tokens.ink2),
                   )
                 : null,
           ),
@@ -848,7 +928,7 @@ class _FolderRow extends ConsumerWidget {
           if (storageProviders != null) ...[StorageLocationIcon(provider: storageProviders, size: 12, color: tokens.ink3), const SizedBox(width: 4)],
           // Row actions appear on hover/selection (Carbon tree pattern) so
           // folder names get the full width the rest of the time.
-          if (folderId != null && (pointerOver || selected))
+          if (folderId != null && (pointerOver || selected || _menuOpen))
             IconButton(
               style: _compactIconStyle,
               tooltip: 'Manage access',
@@ -857,20 +937,40 @@ class _FolderRow extends ConsumerWidget {
               constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
               onPressed: () => context.go('/permissions/folder/$folderId'),
             ),
-          if (folderId != null && (pointerOver || selected))
+          if (folderId != null && (pointerOver || selected || _menuOpen))
             PopupMenuButton<String>(
               tooltip: 'More',
               padding: EdgeInsets.zero,
               child: SizedBox(width: 24, height: 24, child: Icon(PhosphorIconsBold.dotsThreeVertical, size: 14, color: tokens.ink2)),
-              itemBuilder: (_) => const [PopupMenuItem(value: 'rename', child: Text('Rename')), PopupMenuItem(value: 'delete', child: Text('Delete'))],
-              onSelected: (v) => v == 'rename' ? _rename(context, ref) : _delete(context, ref),
+              onOpened: () => setState(() => _menuOpen = true),
+              onCanceled: () => setState(() => _menuOpen = false),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'rename', child: Text('Rename')),
+                PopupMenuItem(value: 'properties', child: Text('Properties')),
+                PopupMenuItem(value: 'access', child: Text('Manage access')),
+                PopupMenuDivider(),
+                PopupMenuItem(value: 'delete', child: Text('Delete')),
+              ],
+              onSelected: (v) {
+                setState(() => _menuOpen = false);
+                switch (v) {
+                  case 'rename':
+                    _rename();
+                  case 'properties':
+                    FolderPropertiesDialog.show(context, folderId!);
+                  case 'access':
+                    context.go('/permissions/folder/$folderId');
+                  case 'delete':
+                    _delete();
+                }
+              },
             ),
         ],
       ),
     );
 
     if (folderId == null) {
-      return InkWell(onTap: onTap, child: row());
+      return InkWell(onTap: widget.onTap, child: row());
     }
 
     return DragTarget<List<DocumentRecord>>(
@@ -879,7 +979,8 @@ class _FolderRow extends ConsumerWidget {
       builder: (context, candidateData, rejectedData) {
         return _PointerOver(
           builder: (over) => InkWell(
-            onTap: onTap,
+            onTap: widget.onTap,
+            onSecondaryTapDown: (d) => _contextMenu(d.globalPosition),
             child: row(hovering: candidateData.isNotEmpty, pointerOver: over),
           ),
         );
@@ -1056,8 +1157,21 @@ class _DocumentActionsButton extends ConsumerWidget {
           tooltip: 'More',
           padding: EdgeInsets.zero,
           child: SizedBox(width: 26, height: 26, child: Icon(PhosphorIconsBold.dotsThreeVertical, size: 15, color: tokens.ink2)),
-          itemBuilder: (_) => const [PopupMenuItem(value: 'edit', child: Text('Edit')), PopupMenuItem(value: 'delete', child: Text('Delete'))],
-          onSelected: (v) => v == 'edit' ? _editDocument(context, ref, doc) : _deleteDocument(context, ref, doc),
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'edit', child: Text('Edit properties')),
+            PopupMenuItem(value: 'route', child: Text('Route to workflow…')),
+            PopupMenuItem(value: 'share', child: Text('Share link…')),
+            PopupMenuDivider(),
+            PopupMenuItem(value: 'move', child: Text('Move to…')),
+            PopupMenuItem(value: 'classification', child: Text('Change classification…')),
+            PopupMenuItem(value: 'retention', child: Text('Set retention class…')),
+            PopupMenuItem(value: 'link', child: Text('Link to client / department…')),
+            PopupMenuItem(value: 'checklist', child: Text('File under client checklist…')),
+            PopupMenuItem(value: 'ocr', child: Text('Run OCR')),
+            PopupMenuDivider(),
+            PopupMenuItem(value: 'delete', child: Text('Delete')),
+          ],
+          onSelected: (v) => _runAction(context, ref, v, [doc]),
         ),
       ],
     );
@@ -1399,9 +1513,15 @@ Future<void> _showContextMenu(BuildContext context, WidgetRef ref, List<Document
             if (single != null) item('edit', PhosphorIconsRegular.pencilSimple, 'Edit properties', shortcut: 'F2'),
             if (single != null) item('versions', PhosphorIconsRegular.clockCounterClockwise, 'Version history'),
             if (single != null) item('access', PhosphorIconsRegular.lockKey, 'Manage access'),
+            item('route', PhosphorIconsRegular.flowArrow, selected.length == 1 ? 'Route to workflow…' : 'Route ${selected.length} to workflow…'),
+            if (single != null) item('share', PhosphorIconsRegular.shareNetwork, 'Share link…'),
+            const PopupMenuDivider(),
             item('move', PhosphorIconsRegular.folderSimpleDashed, selected.length == 1 ? 'Move to…' : 'Move ${selected.length} to…'),
+            item('classification', PhosphorIconsRegular.shieldCheck, selected.length == 1 ? 'Change classification…' : 'Change classification of ${selected.length}…'),
             item('retention', PhosphorIconsRegular.archive, selected.length == 1 ? 'Set retention class…' : 'Set retention class for ${selected.length}…'),
             item('link', PhosphorIconsRegular.link, selected.length == 1 ? 'Link to client / department…' : 'Link ${selected.length} to client / department…'),
+            if (single != null) item('checklist', PhosphorIconsRegular.listChecks, 'File under client checklist…'),
+            item('ocr', PhosphorIconsRegular.textT, selected.length == 1 ? 'Run OCR' : 'Run OCR on ${selected.length}'),
             const PopupMenuDivider(),
             item('delete', PhosphorIconsRegular.trash, selected.length == 1 ? 'Delete' : 'Delete ${selected.length} records', shortcut: 'Del', danger: true),
           ],
@@ -1426,6 +1546,36 @@ Future<void> _showContextMenu(BuildContext context, WidgetRef ref, List<Document
       await _deleteDocuments(context, ref, selected);
     case 'restore':
       await _restoreDocuments(context, ref, selected);
+    default:
+      await _runAction(context, ref, choice, selected);
+  }
+}
+
+/// Bulk/record actions shared by the row menu, right-click menu, selection
+/// bar and details pane — none of them needs the record opened first.
+Future<void> _runAction(BuildContext context, WidgetRef ref, String action, List<DocumentRecord> docs) async {
+  if (docs.isEmpty) return;
+  switch (action) {
+    case 'edit':
+      await _editDocument(context, ref, docs.first);
+    case 'delete':
+      await _deleteDocuments(context, ref, docs);
+    case 'move':
+      await _pickFolderAndMove(context, ref, docs);
+    case 'retention':
+      await _pickRetentionClass(context, ref, docs);
+    case 'link':
+      await _pickEntityLinks(context, ref, docs);
+    case 'ocr':
+      await runOcrOn(context, ref, docs);
+    case 'checklist':
+      await fileRecordUnderChecklist(context, ref, docs.first, onDone: () => ref.invalidate(repositoryDocumentsProvider));
+    case 'classification':
+      await pickClassification(context, ref, docs);
+    case 'route':
+      await routeToWorkflow(context, ref, docs);
+    case 'share':
+      await shareDocument(context, ref, docs.first);
   }
 }
 
@@ -1610,7 +1760,11 @@ class _SelectionBar extends ConsumerWidget {
           if (recycleBin)
             action(PhosphorIconsRegular.arrowCounterClockwise, 'Restore', () => _restoreDocuments(context, ref, selected))
           else ...[
-            action(PhosphorIconsRegular.folderSimpleDashed, 'Move to…', () => _pickFolderAndMove(context, ref, selected)),
+            action(PhosphorIconsRegular.flowArrow, 'Route…', () => routeToWorkflow(context, ref, selected)),
+            action(PhosphorIconsRegular.folderSimpleDashed, 'Move…', () => _pickFolderAndMove(context, ref, selected)),
+            action(PhosphorIconsRegular.link, 'Link…', () => _pickEntityLinks(context, ref, selected)),
+            action(PhosphorIconsRegular.shieldCheck, 'Classification…', () => pickClassification(context, ref, selected)),
+            action(PhosphorIconsRegular.archive, 'Retention…', () => _pickRetentionClass(context, ref, selected)),
             action(PhosphorIconsRegular.trash, 'Delete', () => _deleteDocuments(context, ref, selected), color: tokens.bad),
           ],
           Container(width: 1, height: 18, color: tokens.line2, margin: const EdgeInsets.symmetric(horizontal: 6)),
@@ -1750,7 +1904,15 @@ class _DocumentTable extends ConsumerWidget {
                       ),
                       if (showType) cell(3, plain(d.documentType ?? '—', color: tokens.ink2)),
                       if (showDept) cell(2, plain(d.department ?? '—', color: tokens.ink2)),
-                      cell(3, Align(alignment: Alignment.centerLeft, child: StatusChip.forDocumentStatus(d.status))),
+                      cell(
+                        3,
+                        Row(
+                          children: [
+                            StatusChip.forDocumentStatus(d.status),
+                            if (d.inWorkflow) ...[const SizedBox(width: 4), Flexible(child: WorkflowStageBadge(doc: d))],
+                          ],
+                        ),
+                      ),
                       cell(1, plain(d.pagesLabel, color: tokens.ink2)),
                       if (showDate) cell(2, plain(_date(d.createdAt), color: tokens.ink2)),
                       SizedBox(
@@ -1837,6 +1999,7 @@ class _DocumentCompactList extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(width: 8),
+                      if (d.inWorkflow) ...[WorkflowStageBadge(doc: d), const SizedBox(width: 4)],
                       StatusChip.forDocumentStatus(d.status),
                       SizedBox(
                         width: 58,
@@ -2023,6 +2186,7 @@ class _DocumentGrid extends ConsumerWidget {
               Row(
                 children: [
                   StatusChip.forDocumentStatus(d.status),
+                  if (d.inWorkflow) ...[const SizedBox(width: 3), Flexible(child: WorkflowStageBadge(doc: d))],
                   const Spacer(),
                   Text('${d.pagesLabel} pg', style: TextStyle(fontSize: 10.5, color: tokens.ink3)),
                   if (d.storageProvider != null) ...[const SizedBox(width: 5), StorageLocationIcon(provider: d.storageProvider, size: 11, color: tokens.ink3)],
@@ -2163,7 +2327,16 @@ class _PropertiesPanel extends ConsumerWidget {
           if (recycleBin)
             _PanelButton(icon: PhosphorIconsRegular.arrowCounterClockwise, label: 'Restore all', onTap: () => _restoreDocuments(context, ref, selected))
           else ...[
+            _PanelButton(icon: PhosphorIconsRegular.flowArrow, label: 'Route to workflow…', onTap: () => routeToWorkflow(context, ref, selected)),
+            const SizedBox(height: 6),
             _PanelButton(icon: PhosphorIconsRegular.folderSimpleDashed, label: 'Move to…', onTap: () => _pickFolderAndMove(context, ref, selected)),
+            const SizedBox(height: 6),
+            _PanelButton(icon: PhosphorIconsRegular.link, label: 'Link to client / department…', onTap: () => _pickEntityLinks(context, ref, selected)),
+            _PanelButton(icon: PhosphorIconsRegular.textT, label: 'Run OCR', onTap: () => runOcrOn(context, ref, selected)),
+            const SizedBox(height: 6),
+            _PanelButton(icon: PhosphorIconsRegular.shieldCheck, label: 'Change classification…', onTap: () => pickClassification(context, ref, selected)),
+            const SizedBox(height: 6),
+            _PanelButton(icon: PhosphorIconsRegular.archive, label: 'Set retention class…', onTap: () => _pickRetentionClass(context, ref, selected)),
             const SizedBox(height: 6),
             _PanelButton(icon: PhosphorIconsRegular.trash, label: 'Delete', danger: true, onTap: () => _deleteDocuments(context, ref, selected)),
           ],
@@ -2198,8 +2371,10 @@ class _PropertiesPanel extends ConsumerWidget {
             ],
           ),
           const SizedBox(height: 10),
-          StatusChip.forDocumentStatus(doc.status),
+          Wrap(spacing: 6, runSpacing: 4, children: [StatusChip.forDocumentStatus(doc.status), WorkflowStageBadge(doc: doc, showDone: true)]),
           const SizedBox(height: 10),
+          for (final (k, v) in workflowDetails(doc)) kv(k, v),
+          if (doc.workflowStatus != null) const SizedBox(height: 6),
           kv('Type', doc.documentType ?? '—'),
           kv('Department', doc.department ?? '—'),
           kv('Client', doc.clientName ?? '—'),
@@ -2224,6 +2399,18 @@ class _PropertiesPanel extends ConsumerWidget {
             ),
             const SizedBox(height: 6),
             _PanelButton(icon: PhosphorIconsRegular.lockKey, label: 'Manage access', onTap: () => context.go('/permissions/document/${doc.id}')),
+            const SizedBox(height: 6),
+            _PanelButton(icon: PhosphorIconsRegular.flowArrow, label: doc.inWorkflow ? 'In a workflow' : 'Route to workflow…', onTap: () => routeToWorkflow(context, ref, [doc])),
+            const SizedBox(height: 6),
+            _PanelButton(icon: PhosphorIconsRegular.shareNetwork, label: 'Share link…', onTap: () => shareDocument(context, ref, doc)),
+            const SizedBox(height: 6),
+            _PanelButton(
+              icon: PhosphorIconsRegular.listChecks,
+              label: 'File under client checklist…',
+              onTap: () => fileRecordUnderChecklist(context, ref, doc, onDone: () => ref.invalidate(repositoryDocumentsProvider)),
+            ),
+            const SizedBox(height: 6),
+            _PanelButton(icon: PhosphorIconsRegular.textT, label: 'Run OCR', onTap: () => runOcrOn(context, ref, [doc])),
           ],
         ],
       );

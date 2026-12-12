@@ -17,58 +17,101 @@ import '../../comments/comments_panel.dart';
 import '../../dashboard/providers/dashboard_providers.dart';
 import '../../settings/providers/signature_providers.dart';
 import '../providers/approvals_providers.dart';
+import 'all_queues_tab.dart';
 
 class ApprovalsScreen extends ConsumerWidget {
   const ApprovalsScreen({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final inboxAsync = ref.watch(approvalsInboxProvider);
-
+    final isAdmin = ref.watch(accessProvider).role == 'System Administrator';
+    final mine = _MyApprovals();
     return Padding(
       padding: context.ui.pagePadding,
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text('Approvals', style: Theme.of(context).textTheme.titleLarge),
-          Text('Records waiting for your decision. Discuss a step with the team before deciding — your comments are tagged with the step.', style: TextStyle(fontSize: 12, color: context.tokens.ink2)),
-          const SizedBox(height: 12),
-          Builder(
-            builder: (context) {
-              final items = inboxAsync.valueOrNull;
-              final tokens = context.tokens;
-              return StatGrid(
-                items: [
-                  StatItem(Icons.inbox_outlined, 'Waiting for me', items == null ? '…' : '${items.length}', color: (items?.isNotEmpty ?? false) ? tokens.warn : tokens.ok),
-                  StatItem(Icons.draw_outlined, 'Need signature', items == null ? '…' : '${items.where((i) => i.requiresSignature).length}'),
-                  StatItem(Icons.description_outlined, 'Records', items == null ? '…' : '${items.map((i) => i.documentId).toSet().length}'),
-                  StatItem(Icons.account_tree_outlined, 'Steps', items == null ? '…' : '${items.map((i) => i.stepName).toSet().length}'),
-                ],
-              );
-            },
+          Text(
+            isAdmin
+                ? 'Records waiting for your decision, and — as administrator — every workflow queue, which you can decide or reassign.'
+                : 'Records waiting for your decision. Discuss a step with the team before deciding — your comments are tagged with the step.',
+            style: TextStyle(fontSize: 12, color: context.tokens.ink2),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           Expanded(
-            child: inboxAsync.when(
-              loading: () => const Center(child: CircularProgressIndicator()),
-              error: (error, _) => ErrorState(
-                message: error is ApiException ? error.message : '$error',
-                onRetry: () => ref.invalidate(approvalsInboxProvider),
-              ),
-              data: (items) {
-                if (items.isEmpty) {
-                  return const EmptyState(message: 'Inbox clear — every item routed to you has been actioned.');
-                }
-                return ListView.separated(
-                  itemCount: items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, i) => _ApprovalCard(item: items[i]),
-                );
-              },
-            ),
+            child: !isAdmin
+                ? mine
+                : DefaultTabController(
+                    length: 2,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const TabBar(
+                          isScrollable: true,
+                          tabAlignment: TabAlignment.start,
+                          tabs: [
+                            Tab(text: 'Waiting for me'),
+                            Tab(text: 'All queues'),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Expanded(child: TabBarView(children: [mine, const AllQueuesTab()])),
+                      ],
+                    ),
+                  ),
           ),
         ],
       ),
+    );
+  }
+}
+
+class _MyApprovals extends ConsumerWidget {
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final inboxAsync = ref.watch(approvalsInboxProvider);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Builder(
+          builder: (context) {
+            final items = inboxAsync.valueOrNull;
+            final tokens = context.tokens;
+            return StatGrid(
+              items: [
+                StatItem(
+                  Icons.inbox_outlined,
+                  'Waiting for me',
+                  items == null ? '…' : '${items.length}',
+                  color: (items?.isNotEmpty ?? false) ? tokens.warn : tokens.ok,
+                ),
+                StatItem(Icons.draw_outlined, 'Need signature', items == null ? '…' : '${items.where((i) => i.requiresSignature).length}'),
+                StatItem(Icons.description_outlined, 'Records', items == null ? '…' : '${items.map((i) => i.documentId).toSet().length}'),
+                StatItem(Icons.account_tree_outlined, 'Steps', items == null ? '…' : '${items.map((i) => i.stepName).toSet().length}'),
+              ],
+            );
+          },
+        ),
+        const SizedBox(height: 14),
+        Expanded(
+          child: inboxAsync.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (error, _) => ErrorState(message: error is ApiException ? error.message : '$error', onRetry: () => ref.invalidate(approvalsInboxProvider)),
+            data: (items) {
+              if (items.isEmpty) {
+                return const EmptyState(message: 'Inbox clear — every item routed to you has been actioned.');
+              }
+              return ListView.separated(
+                itemCount: items.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 10),
+                itemBuilder: (context, i) => _ApprovalCard(item: items[i]),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 }
@@ -100,7 +143,9 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
       if (result == null) return;
       setState(() => _busy = true);
       try {
-        await ref.read(approvalsApiProvider).approve(
+        await ref
+            .read(approvalsApiProvider)
+            .approve(
               item.approvalId,
               comment: result.comment.isEmpty ? null : result.comment,
               signaturePlacement: (page: result.page, position: result.position),
@@ -166,12 +211,9 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
     // a confirmed-false result actually blocks Approve.
     final hasSignature = ref.watch(mySignatureMetaProvider).valueOrNull?.hasSignature;
 
-    return Container(clipBehavior: context.ui.cardClip, 
-      decoration: BoxDecoration(
-        color: tokens.surf,
-        border: context.ui.cardBorder(tokens.line),
-        borderRadius: BorderRadius.zero,
-      ),
+    return Container(
+      clipBehavior: context.ui.cardClip,
+      decoration: BoxDecoration(color: tokens.surf, border: context.ui.cardBorder(tokens.line), borderRadius: BorderRadius.zero),
       padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -216,7 +258,10 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
             const SizedBox(height: 10),
             Container(
               padding: const EdgeInsets.all(8),
-              decoration: BoxDecoration(color: tokens.surf2, border: Border(left: BorderSide(color: tokens.warn, width: 3))),
+              decoration: BoxDecoration(
+                color: tokens.surf2,
+                border: Border(left: BorderSide(color: tokens.warn, width: 3)),
+              ),
               child: Row(
                 children: [
                   Expanded(
@@ -233,21 +278,18 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
           const SizedBox(height: 12),
           Row(
             children: [
-              ElevatedButton(
-                onPressed: _busy || (item.requiresSignature && !(hasSignature ?? true)) ? null : _approve,
-                child: const Text('Approve'),
-              ),
+              ElevatedButton(onPressed: _busy || (item.requiresSignature && !(hasSignature ?? true)) ? null : _approve, child: const Text('Approve')),
               const SizedBox(width: 8),
               OutlinedButton(
                 onPressed: _busy ? null : _reject,
-                style: OutlinedButton.styleFrom(foregroundColor: tokens.bad, side: BorderSide(color: tokens.bad)),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: tokens.bad,
+                  side: BorderSide(color: tokens.bad),
+                ),
                 child: const Text('Return'),
               ),
               const SizedBox(width: 8),
-              OutlinedButton(
-                onPressed: () => context.go(RoutePaths.viewerFor('${item.documentId}')),
-                child: const Text('Open document'),
-              ),
+              OutlinedButton(onPressed: () => context.go(RoutePaths.viewerFor('${item.documentId}')), child: const Text('Open document')),
               if (ref.watch(accessProvider).isEnabled('comments')) ...[
                 const SizedBox(width: 8),
                 OutlinedButton.icon(
@@ -256,10 +298,7 @@ class _ApprovalCardState extends ConsumerState<_ApprovalCard> {
                   label: const Text('Discuss'),
                 ),
               ],
-              if (_busy) ...[
-                const SizedBox(width: 12),
-                const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2)),
-              ],
+              if (_busy) ...[const SizedBox(width: 12), const SizedBox(height: 16, width: 16, child: CircularProgressIndicator(strokeWidth: 2))],
             ],
           ),
         ],
@@ -341,27 +380,20 @@ class _SignatureApproveDialogState extends ConsumerState<_SignatureApproveDialog
               const SizedBox(height: 12),
               Text('YOUR SIGNATURE', style: textTheme.labelMedium),
               const SizedBox(height: 4),
-              Text(
-                'This will be attached to the approval record.',
-                style: textTheme.bodySmall?.copyWith(color: tokens.ink2),
-              ),
+              Text('This will be attached to the approval record.', style: textTheme.bodySmall?.copyWith(color: tokens.ink2)),
               const SizedBox(height: 8),
-              Container(clipBehavior: context.ui.cardClip, 
+              Container(
+                clipBehavior: context.ui.cardClip,
                 height: 100,
                 width: 200,
                 decoration: BoxDecoration(borderRadius: context.ui.cardRadius, border: context.ui.cardBorder(tokens.line), color: Colors.grey.shade100),
                 alignment: Alignment.center,
-                child: signatureBytes != null
-                    ? Image.memory(signatureBytes, fit: BoxFit.contain)
-                    : const CircularProgressIndicator(),
+                child: signatureBytes != null ? Image.memory(signatureBytes, fit: BoxFit.contain) : const CircularProgressIndicator(),
               ),
               const SizedBox(height: 12),
               Text('WHERE TO STAMP IT ON THE DOCUMENT', style: textTheme.labelMedium),
               const SizedBox(height: 4),
-              Text(
-                'Only applied if an administrator has turned on document signature embedding.',
-                style: textTheme.bodySmall?.copyWith(color: tokens.ink2),
-              ),
+              Text('Only applied if an administrator has turned on document signature embedding.', style: textTheme.bodySmall?.copyWith(color: tokens.ink2)),
               const SizedBox(height: 8),
               Row(
                 children: [

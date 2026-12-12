@@ -12,6 +12,13 @@
  *   POST /scan  {driver, device, source, dpi, bitDepth, pageSize, ocr, ocrLang}
  *                                -> the scanned pages as one PDF; with ocr,
  *                                   a searchable PDF (NAPS2 --enableocr)
+ *   POST /scan  {..., format: 'images'}
+ *                                -> JSON {pages: [base64 JPEG, ...]} — one image
+ *                                   per page, for the app's preview / page
+ *                                   correction step (no OCR yet)
+ *   POST /pdf   {pages: [base64 JPEG/PNG], ocr, ocrLang}
+ *                                -> the corrected pages as one PDF (NAPS2
+ *                                   import, optionally made searchable)
  *
  * The app then uploads that PDF through its normal upload flow, under the
  * signed-in user's own session — this bridge never sees EDMS credentials.
@@ -32,7 +39,9 @@ const os = require('os');
 const path = require('path');
 const { execFile } = require('child_process');
 
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
+const MAX_PDF_BODY = 300 * 1024 * 1024;
+const MAX_PAGES = 500;
 const SCAN_TIMEOUT_MS = 10 * 60 * 1000;
 const LIST_TIMEOUT_MS = 20 * 1000;
 
@@ -106,13 +115,13 @@ function runNaps2(args, timeout, { partialOnTimeout = false } = {}) {
   });
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, limit = 10_000) {
   return new Promise((resolve, reject) => {
     let raw = '';
     req.setEncoding('utf8');
     req.on('data', (chunk) => {
       raw += chunk;
-      if (raw.length > 10_000) {
+      if (raw.length > limit) {
         reject(new Error('Request too large'));
         req.destroy();
       }
@@ -154,14 +163,33 @@ function scanArgs(body, outputPath) {
     if (!PAGE_SIZES.includes(body.pageSize)) throw new Error(`Page size must be one of: ${PAGE_SIZES.join(', ')}`);
     args.push('--pagesize', body.pageSize);
   }
-  if (body.ocr) {
-    const lang = body.ocrLang || 'eng';
-    if (!OCR_LANG.test(lang)) throw new Error('Invalid OCR language');
-    args.push('--enableocr', '--ocrlang', lang);
-  } else {
-    args.push('--disableocr');
+  if (body.format === 'images') {
+    // Page images for the app's preview step; OCR runs later, on /pdf.
+    args.push('--jpegquality', '92', '--disableocr');
+    return args;
   }
+  args.push(...ocrArgs(body));
   return args;
+}
+
+function ocrArgs(body) {
+  if (!body.ocr) return ['--disableocr'];
+  const lang = body.ocrLang || 'eng';
+  if (!OCR_LANG.test(lang)) throw new Error('Invalid OCR language');
+  return ['--enableocr', '--ocrlang', lang];
+}
+
+function ocrHint(body, err) {
+  return body.ocr && /ocr|tesseract|language/i.test(err.message)
+    ? ` — the OCR language may not be installed; run: "${naps2Path()}" --install ocr-${String(body.ocrLang || 'eng').split('+')[0]}`
+    : '';
+}
+
+/** Page images NAPS2 wrote to [dir], in page order. */
+async function pageImages(dir) {
+  const names = (await fsp.readdir(dir)).filter((n) => /^page-.*\.(jpe?g|png)$/i.test(n));
+  names.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  return Promise.all(names.map((n) => fsp.readFile(path.join(dir, n))));
 }
 
 async function handleScan(req, res, origin) {
@@ -174,8 +202,9 @@ async function handleScan(req, res, origin) {
     return sendJson(res, 400, { ok: false, message: err.message }, origin);
   }
 
+  const images = body.format === 'images';
   const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'edms-scan-'));
-  const output = path.join(dir, 'scan.pdf');
+  const output = path.join(dir, images ? 'page-$(nnnn).jpg' : 'scan.pdf');
   busy = true;
   try {
     let args;
@@ -186,11 +215,18 @@ async function handleScan(req, res, origin) {
     }
 
     const log = await runNaps2(args, SCAN_TIMEOUT_MS).catch((err) => {
-      const hint = body.ocr && /ocr|tesseract|language/i.test(err.message)
-        ? ` — the OCR language may not be installed; run: "${naps2Path()}" --install ocr-${String(body.ocrLang || 'eng').split('+')[0]}`
-        : '';
-      throw new Error(`${err.message}${hint}`);
+      throw new Error(`${err.message}${ocrHint(body, err)}`);
     });
+    if (images) {
+      const pages = await pageImages(dir);
+      if (!pages.length) {
+        const detail = log ? ` NAPS2 said: ${log.slice(0, 400)}` : '';
+        return sendJson(res, 422, { ok: false, message: `No pages were scanned — check the scanner is on and has paper.${detail}` }, origin);
+      }
+      sendJson(res, 200, { ok: true, format: 'images', dpi: Number(body.dpi) || null, pages: pages.map((p) => p.toString('base64')) }, origin);
+      console.log(`[${new Date().toISOString()}] Scanned ${pages.length} page image(s) for preview`);
+      return undefined;
+    }
     if (!fs.existsSync(output)) {
       const detail = log ? ` NAPS2 said: ${log.slice(0, 400)}` : '';
       return sendJson(res, 422, { ok: false, message: `No pages were scanned — check the scanner is on and has paper.${detail}` }, origin);
@@ -210,6 +246,66 @@ async function handleScan(req, res, origin) {
     return undefined;
   } catch (err) {
     console.error(`[${new Date().toISOString()}] Scan failed: ${err.message}`);
+    return sendJson(res, 500, { ok: false, message: err.message }, origin);
+  } finally {
+    busy = false;
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * POST /pdf — the pages the user reviewed (rotated, cropped, reordered...)
+ * back into one PDF through NAPS2's import (-n 0 = import only, no scan),
+ * searchable when ocr is set.
+ */
+async function handlePdf(req, res, origin) {
+  if (busy) return sendJson(res, 409, { ok: false, message: 'A scan is already running on this PC.' }, origin);
+  let body;
+  try {
+    body = await readJsonBody(req, MAX_PDF_BODY);
+  } catch (err) {
+    return sendJson(res, 400, { ok: false, message: err.message }, origin);
+  }
+  const pages = Array.isArray(body.pages) ? body.pages : [];
+  if (!pages.length) return sendJson(res, 400, { ok: false, message: 'No pages sent' }, origin);
+  if (pages.length > MAX_PAGES) return sendJson(res, 400, { ok: false, message: `At most ${MAX_PAGES} pages` }, origin);
+  let ocr;
+  try {
+    ocr = ocrArgs(body);
+  } catch (err) {
+    return sendJson(res, 400, { ok: false, message: err.message }, origin);
+  }
+
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'edms-pdf-'));
+  busy = true;
+  try {
+    const files = [];
+    for (let i = 0; i < pages.length; i += 1) {
+      const bytes = Buffer.from(String(pages[i]), 'base64');
+      // PNG starts 0x89 'P'; anything else must be a JPEG (FF D8).
+      const png = bytes[0] === 0x89 && bytes[1] === 0x50;
+      if (!png && !(bytes[0] === 0xff && bytes[1] === 0xd8)) throw new Error(`Page ${i + 1} is not a JPEG or PNG image`);
+      const file = path.join(dir, `in-${String(i + 1).padStart(4, '0')}.${png ? 'png' : 'jpg'}`);
+      await fsp.writeFile(file, bytes);
+      files.push(file);
+    }
+    const output = path.join(dir, 'document.pdf');
+    await runNaps2(['-i', files.join(';'), '-n', '0', '-o', output, '-f', ...ocr], SCAN_TIMEOUT_MS).catch((err) => {
+      throw new Error(`${err.message}${ocrHint(body, err)}`);
+    });
+    if (!fs.existsSync(output)) throw new Error('NAPS2 did not produce a PDF.');
+    const pdf = await fsp.readFile(output);
+    res.writeHead(200, {
+      'Content-Type': 'application/pdf',
+      'Content-Length': pdf.length,
+      'X-Scan-Ocr': body.ocr ? 'naps2' : 'none',
+      ...corsHeaders(origin),
+    });
+    res.end(pdf);
+    console.log(`[${new Date().toISOString()}] Built PDF from ${files.length} reviewed page(s)${body.ocr ? ', OCR' : ''}`);
+    return undefined;
+  } catch (err) {
+    console.error(`[${new Date().toISOString()}] PDF build failed: ${err.message}`);
     return sendJson(res, 500, { ok: false, message: err.message }, origin);
   } finally {
     busy = false;
@@ -252,6 +348,8 @@ function createServer() {
       handleDevices(url, res, origin);
     } else if (req.method === 'POST' && url.pathname === '/scan') {
       handleScan(req, res, origin);
+    } else if (req.method === 'POST' && url.pathname === '/pdf') {
+      handlePdf(req, res, origin);
     } else {
       sendJson(res, 404, { ok: false, message: 'Not found' }, origin);
     }

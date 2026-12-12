@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,7 @@ import 'package:intl/intl.dart';
 import '../../../core/widgets/stat_grid.dart';
 import '../../../core/api/api_exception.dart';
 import '../../../core/api/api_providers.dart';
+import '../../../core/env/env.dart';
 import '../../../core/models/document_record.dart';
 import '../../../core/models/share_link.dart';
 import '../../../core/theme/pspf_tokens.dart';
@@ -24,6 +26,65 @@ const _kExpiryOptions = <(String, int)>[
   ('90 days', 24 * 90),
 ];
 
+/// The recipient's landing page for [token] (the app's public /s/:token
+/// route). The web app knows its own address; the desktop app runs from a
+/// local file, so it links to the web app on the EDMS server instead.
+String shareUrlFor(String token) {
+  if (kIsWeb) return '${Uri.base.origin}${Uri.base.path}#/s/$token';
+  final base = Env.apiBaseUrl.replaceAll(RegExp(r'/+$'), '');
+  // The API serves its own landing page: /api/... always reaches the app,
+  // while the web build may not be hosted on the same origin.
+  return '$base/api/sharing/public/${Uri.encodeComponent(token)}/view';
+}
+
+/// "Share link…" for one record from anywhere (repository, viewer): pick
+/// an expiry, create the link, show it ready to copy.
+Future<void> shareDocument(BuildContext context, WidgetRef ref, DocumentRecord doc) async {
+  final expiry = await showDialog<int>(context: context, builder: (_) => _PickExpiryDialog(doc: doc));
+  if (expiry == null || !context.mounted) return;
+  try {
+    final result = await ref.read(sharingApiProvider).create(documentId: doc.id, expiresInHours: expiry);
+    ref.invalidate(shareLinksProvider);
+    if (context.mounted) await _showShareLink(context, result.token);
+  } on ApiException catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
+  }
+}
+
+Future<void> _showShareLink(BuildContext context, String token) {
+  // Share the app's own /s/:token landing page, not the raw content URL —
+  // the recipient sees record info and an explicit download action there.
+  final shareUrl = shareUrlFor(token);
+  return showDialog(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Share link created'),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 420),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Anyone with this link can view and download this record until it expires or is revoked.'),
+            const SizedBox(height: 12),
+            SelectableText(shareUrl, style: const TextStyle(fontSize: 12.5)),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            Clipboard.setData(ClipboardData(text: shareUrl));
+            ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Link copied.')));
+          },
+          child: const Text('Copy link'),
+        ),
+        FilledButton(onPressed: () => Navigator.of(dialogContext).pop(), child: const Text('Done')),
+      ],
+    ),
+  );
+}
+
 /// Real Sharing & Links screen — expiring, revocable public links for a
 /// document's current version, backed by backend/routes/sharing.routes.js
 /// (see database/pspf_edms_schema.sql's document_share_links). A recipient
@@ -35,51 +96,7 @@ class SharingScreen extends ConsumerWidget {
   Future<void> _createShare(BuildContext context, WidgetRef ref) async {
     final picked = await showDialog<DocumentRecord>(context: context, builder: (_) => const _PickDocumentDialog());
     if (picked == null || !context.mounted) return;
-
-    final expiry = await showDialog<int>(context: context, builder: (_) => _PickExpiryDialog(doc: picked));
-    if (expiry == null) return;
-
-    try {
-      final result = await ref.read(sharingApiProvider).create(documentId: picked.id, expiresInHours: expiry);
-      ref.invalidate(shareLinksProvider);
-      if (context.mounted) await _showLinkDialog(context, result.token);
-    } on ApiException catch (e) {
-      if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.message)));
-    }
-  }
-
-  Future<void> _showLinkDialog(BuildContext context, String token) {
-    // Share the app's own /s/:token landing page, not the raw content URL —
-    // the recipient sees record info and an explicit download action there.
-    final shareUrl = '${Uri.base.origin}${Uri.base.path}#/s/$token';
-    return showDialog(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('Share link created'),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Anyone with this link can view and download this record until it expires or is revoked.'),
-              const SizedBox(height: 12),
-              SelectableText(shareUrl, style: const TextStyle(fontSize: 12.5)),
-            ],
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () {
-              Clipboard.setData(ClipboardData(text: shareUrl));
-              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Link copied.')));
-            },
-            child: const Text('Copy link'),
-          ),
-          FilledButton(onPressed: () => Navigator.of(context).pop(), child: const Text('Done')),
-        ],
-      ),
-    );
+    await shareDocument(context, ref, picked);
   }
 
   Future<void> _revoke(BuildContext context, WidgetRef ref, ShareLink link) async {
@@ -184,7 +201,7 @@ class _LinksList extends StatelessWidget {
                 Expanded(flex: 2, child: Text('Status')),
                 Expanded(flex: 2, child: Text('Expires')),
                 Expanded(flex: 1, child: Text('Views')),
-                SizedBox(width: 40),
+                SizedBox(width: 76),
               ],
             ),
           ),
@@ -217,13 +234,27 @@ class _LinksList extends StatelessWidget {
                       Expanded(flex: 2, child: Text(_dateTimeFormat.format(DateTime.parse(l.expiresAt).toLocal()), style: const TextStyle(fontSize: 12))),
                       Expanded(flex: 1, child: Text('${l.accessCount}', style: const TextStyle(fontSize: 12))),
                       SizedBox(
-                        width: 40,
+                        width: 76,
                         child: l.isActive
-                            ? IconButton(
-                                tooltip: 'Revoke',
-                                icon: Icon(Icons.link_off, size: 17, color: tokens.bad),
-                                padding: EdgeInsets.zero,
-                                onPressed: () => onRevoke(l),
+                            ? Row(
+                                mainAxisAlignment: MainAxisAlignment.end,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Copy link',
+                                    icon: Icon(Icons.copy_outlined, size: 16, color: tokens.ink2),
+                                    padding: EdgeInsets.zero,
+                                    onPressed: () {
+                                      Clipboard.setData(ClipboardData(text: shareUrlFor(l.token)));
+                                      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Link copied.')));
+                                    },
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Revoke',
+                                    icon: Icon(Icons.link_off, size: 17, color: tokens.bad),
+                                    padding: EdgeInsets.zero,
+                                    onPressed: () => onRevoke(l),
+                                  ),
+                                ],
                               )
                             : null,
                       ),

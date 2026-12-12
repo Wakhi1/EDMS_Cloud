@@ -1,6 +1,6 @@
 {
   "name": "mtn-edms-backend",
-  "version": "1.0.0",
+  "version": "1.5.0",
   "description": "MTN Electronic Document & Records Management System - API backend",
   "main": "server.js",
   "scripts": {

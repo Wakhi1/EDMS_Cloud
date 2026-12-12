@@ -19,7 +19,7 @@ const access = require('../services/access.service');
 const { getLicensedCompany } = require('../services/license.service');
 
 const { MIN_RETENTION_DAYS } = require('../services/audit/retention.scheduler');
-const { getSetting } = require('../services/settings.service');
+const { getSetting, getSettingBool, getSettingInt } = require('../services/settings.service');
 const { getOcrConfig, naps2ConsolePath, OCR_ENGINES, OCR_LANGUAGE_PATTERN } = require('../services/ocr.service');
 
 const DEFAULT_SCAN_BRIDGE_URL = 'http://127.0.0.1:7820';
@@ -103,6 +103,10 @@ router.get('/scanning', asyncHandler(async (req, res) => {
     ocrLanguage: language,
     scanBridgeUrl: bridgeUrl || DEFAULT_SCAN_BRIDGE_URL,
     serverNaps2Installed: Boolean(naps2ConsolePath()),
+    ocrOnUpload: await getSettingBool('ocr_on_upload', true),
+    ocrManualEnabled: await getSettingBool('ocr_manual_enabled', true),
+    uploadMaxMb: await getSettingInt('upload_max_mb', 500),
+    checklistAutoRename: await getSettingBool('checklist_auto_rename', false),
   });
 }));
 
@@ -255,6 +259,13 @@ router.put(
       if (!Number.isInteger(days) || days < 0 || (days > 0 && days < MIN_RETENTION_DAYS)) {
         return fail(res, `Keep audit entries forever (0) or for at least ${MIN_RETENTION_DAYS} days`, 422);
       }
+    }
+    if (['ocr_on_upload', 'ocr_manual_enabled', 'checklist_auto_rename'].includes(req.params.key) && !['true', 'false'].includes(String(req.body.value))) {
+      return fail(res, 'Value must be true or false', 422);
+    }
+    if (req.params.key === 'upload_max_mb') {
+      const mb = Number(req.body.value);
+      if (!Number.isInteger(mb) || mb < 1 || mb > 10240) return fail(res, 'Enter a whole number of MB between 1 and 10240', 422);
     }
     if (req.params.key === 'ocr_engine' && !OCR_ENGINES.includes(req.body.value)) {
       return fail(res, `OCR engine must be one of: ${OCR_ENGINES.join(', ')}`, 422);

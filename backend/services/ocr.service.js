@@ -238,4 +238,84 @@ async function extractText(buffer, mimetype, originalname, { ocr: runOcr = true 
   }
 }
 
-module.exports = { extractText, getOcrConfig, naps2ConsolePath, OCR_ENGINES, OCR_LANGUAGE_PATTERN };
+/** Page cap for background OCR jobs (much higher than the inline OCR_MAX_PDF_PAGES). */
+function maxJobPdfPages() {
+  const n = Number.parseInt(process.env.OCR_JOB_MAX_PDF_PAGES, 10);
+  return Number.isInteger(n) && n > 0 ? n : 500;
+}
+
+/**
+ * Full text extraction for a background OCR job, page by page so progress
+ * can be reported: onProgress({ pagesDone, pagesTotal }) after each page.
+ * A PDF's own text layer is used when it has one, unless [force] — then
+ * every page is OCR'd (for PDFs that mix typed and scanned pages).
+ * Office/plain-text files are read directly.
+ *
+ * @returns {Promise<{text: string|null, confidence: number|null, pagesTotal: number}>}
+ */
+async function ocrForJob(buffer, mimetype, originalname, { onProgress = () => {}, force = false, maxPages = maxJobPdfPages() } = {}) {
+  const isPdf = mimetype === 'application/pdf';
+  const isImage = Boolean(mimetype && mimetype.startsWith('image/'));
+  if (!isPdf && !isImage) {
+    const r = await extractText(buffer, mimetype, originalname, { ocr: false });
+    await onProgress({ pagesDone: 1, pagesTotal: 1 });
+    return { ...r, pagesTotal: 1 };
+  }
+
+  const { engine, language } = await getOcrConfig();
+  if (isImage) {
+    await onProgress({ pagesDone: 0, pagesTotal: 1 });
+    const r = await ocr(buffer, { isPdf: false, extension: path.extname(originalname || '') || '.png' });
+    await onProgress({ pagesDone: 1, pagesTotal: 1 });
+    return { ...r, pagesTotal: 1 };
+  }
+
+  const parser = new PDFParse({ data: buffer });
+  try {
+    const info = await parser.getInfo();
+    const pagesTotal = Math.min(info.total || 1, maxPages);
+    await onProgress({ pagesDone: 0, pagesTotal });
+    if (!force) {
+      const text = stripPageMarkers((await parser.getText()).text);
+      if (text) {
+        await onProgress({ pagesDone: pagesTotal, pagesTotal });
+        return { text, confidence: null, pagesTotal };
+      }
+    }
+    if (engine === 'naps2' && naps2ConsolePath()) {
+      const r = await naps2Ocr(naps2ConsolePath(), buffer, '.pdf', language);
+      await onProgress({ pagesDone: pagesTotal, pagesTotal });
+      return { ...r, pagesTotal };
+    }
+    return await withTesseract(language, async (worker) => {
+      const texts = [];
+      const confidences = [];
+      for (let page = 1; page <= pagesTotal; page += 1) {
+        // One page rendered and recognised at a time: steady memory use on long scans.
+        // eslint-disable-next-line no-await-in-loop
+        const shot = await parser.getScreenshot({ partial: [page], scale: 2, imageDataUrl: false, imageBuffer: true });
+        const image = shot.pages[0] && shot.pages[0].data;
+        if (image) {
+          // eslint-disable-next-line no-await-in-loop
+          const { data } = await worker.recognize(Buffer.from(image));
+          if (data.text && data.text.trim()) texts.push(data.text.trim());
+          if (typeof data.confidence === 'number') confidences.push(data.confidence);
+        }
+        // eslint-disable-next-line no-await-in-loop
+        await onProgress({ pagesDone: page, pagesTotal });
+      }
+      const text = texts.join('\n\n').trim();
+      const confidence = confidences.length ? confidences.reduce((x, y) => x + y, 0) / confidences.length : null;
+      return { text: text || null, confidence, pagesTotal };
+    });
+  } finally {
+    await parser.destroy();
+  }
+}
+
+/** True for files OCR can add text to (scans and images). */
+function isOcrable(mimetype) {
+  return mimetype === 'application/pdf' || Boolean(mimetype && mimetype.startsWith('image/'));
+}
+
+module.exports = { extractText, ocrForJob, isOcrable, getOcrConfig, naps2ConsolePath, OCR_ENGINES, OCR_LANGUAGE_PATTERN };

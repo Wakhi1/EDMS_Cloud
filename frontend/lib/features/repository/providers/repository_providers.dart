@@ -24,6 +24,17 @@ class RepositoryFilters {
     this.departmentId,
     this.ownerId,
     this.entityLabel,
+    this.classification,
+    this.documentTypeId,
+    this.retentionClassId,
+    this.workflow,
+    this.awaitingMe = false,
+    this.createdFrom,
+    this.createdTo,
+    this.fileType,
+    this.includeSubfolders = false,
+    this.noClient = false,
+    this.noDepartment = false,
   });
 
   /// Filters from a link such as /repository?retention=none or
@@ -31,17 +42,21 @@ class RepositoryFilters {
   /// client/department/person pages).
   factory RepositoryFilters.fromQuery(Map<String, String> query) {
     int? id(String key) => int.tryParse(query[key] ?? '');
+    String? text(String key) => (query[key] ?? '').isEmpty ? null : query[key];
     final retention = query['retention'];
-    final status = query['status'];
     return RepositoryFilters(
       folderId: id('folderId'),
       q: query['q'] ?? '',
-      status: status == null || status.isEmpty ? null : status,
+      status: text('status'),
       retention: retention == 'none' || retention == 'any' ? retention : null,
       clientId: id('clientId'),
       departmentId: id('departmentId'),
       ownerId: id('ownerId'),
       entityLabel: query['label'],
+      classification: text('classification'),
+      documentTypeId: id('documentTypeId'),
+      workflow: text('workflow'),
+      awaitingMe: query['awaitingMe'] == '1',
     );
   }
 
@@ -49,7 +64,7 @@ class RepositoryFilters {
   final String q;
   final String? status;
 
-  /// 'none' = records without a retention class.
+  /// 'none' = records without a retention class, 'any' = with one.
   final String? retention;
 
   /// Every record linked to this client / department / owner.
@@ -60,23 +75,100 @@ class RepositoryFilters {
   /// How the entity filter reads on screen, e.g. "Client: Acme Ltd".
   final String? entityLabel;
 
+  // Filter panel ----------------------------------------------------------
+  final String? classification;
+  final int? documentTypeId;
+  final int? retentionClassId;
+
+  /// in_progress | approved | rejected | cancelled | none | any
+  final String? workflow;
+
+  /// Only records with a workflow step waiting on me.
+  final bool awaitingMe;
+
+  /// Registered between these dates (yyyy-MM-dd), inclusive.
+  final String? createdFrom;
+  final String? createdTo;
+
+  /// pdf | image | word | excel | other
+  final String? fileType;
+
+  /// With [folderId]: also records in its subfolders.
+  final bool includeSubfolders;
+
+  /// Records with no client / no department.
+  final bool noClient;
+  final bool noDepartment;
+
   bool get hasDrillDown => retention != null || clientId != null || departmentId != null || ownerId != null;
 
-  RepositoryFilters copyWith({int? Function()? folderId, String? q, String? Function()? status}) {
+  /// How many filter-panel filters are on (for the Filters button badge).
+  int get advancedCount => [
+    classification != null,
+    documentTypeId != null,
+    retentionClassId != null || retention != null,
+    workflow != null,
+    awaitingMe,
+    createdFrom != null || createdTo != null,
+    fileType != null,
+    clientId != null || noClient,
+    departmentId != null || noDepartment,
+    ownerId != null,
+    status != null,
+  ].where((on) => on).length;
+
+  /// Worklists (drill-downs, filtered views) show everything, not the first page.
+  bool get wantsAll => hasDrillDown || advancedCount > 0;
+
+  RepositoryFilters copyWith({
+    int? Function()? folderId,
+    String? q,
+    String? Function()? status,
+    String? Function()? retention,
+    int? Function()? clientId,
+    int? Function()? departmentId,
+    int? Function()? ownerId,
+    String? Function()? entityLabel,
+    String? Function()? classification,
+    int? Function()? documentTypeId,
+    int? Function()? retentionClassId,
+    String? Function()? workflow,
+    bool? awaitingMe,
+    String? Function()? createdFrom,
+    String? Function()? createdTo,
+    String? Function()? fileType,
+    bool? includeSubfolders,
+    bool? noClient,
+    bool? noDepartment,
+  }) {
     return RepositoryFilters(
       folderId: folderId != null ? folderId() : this.folderId,
       q: q ?? this.q,
       status: status != null ? status() : this.status,
-      retention: retention,
-      clientId: clientId,
-      departmentId: departmentId,
-      ownerId: ownerId,
-      entityLabel: entityLabel,
+      retention: retention != null ? retention() : this.retention,
+      clientId: clientId != null ? clientId() : this.clientId,
+      departmentId: departmentId != null ? departmentId() : this.departmentId,
+      ownerId: ownerId != null ? ownerId() : this.ownerId,
+      entityLabel: entityLabel != null ? entityLabel() : this.entityLabel,
+      classification: classification != null ? classification() : this.classification,
+      documentTypeId: documentTypeId != null ? documentTypeId() : this.documentTypeId,
+      retentionClassId: retentionClassId != null ? retentionClassId() : this.retentionClassId,
+      workflow: workflow != null ? workflow() : this.workflow,
+      awaitingMe: awaitingMe ?? this.awaitingMe,
+      createdFrom: createdFrom != null ? createdFrom() : this.createdFrom,
+      createdTo: createdTo != null ? createdTo() : this.createdTo,
+      fileType: fileType != null ? fileType() : this.fileType,
+      includeSubfolders: includeSubfolders ?? this.includeSubfolders,
+      noClient: noClient ?? this.noClient,
+      noDepartment: noDepartment ?? this.noDepartment,
     );
   }
 
   /// Same folder / search / status, drill-down filters removed.
-  RepositoryFilters withoutDrillDown() => RepositoryFilters(folderId: folderId, q: q, status: status);
+  RepositoryFilters withoutDrillDown() => RepositoryFilters(folderId: folderId, q: q, status: status, includeSubfolders: includeSubfolders);
+
+  /// Folder and search kept; every filter-panel filter cleared.
+  RepositoryFilters withoutFilters() => RepositoryFilters(folderId: folderId, q: q, includeSubfolders: includeSubfolders);
 }
 
 final repositoryFiltersProvider = StateProvider<RepositoryFilters>((ref) => const RepositoryFilters());
@@ -99,8 +191,19 @@ final repositoryDocumentsProvider = FutureProvider.autoDispose<List<DocumentReco
     clientId: filters.clientId,
     departmentId: filters.departmentId,
     ownerId: filters.ownerId,
-    // Drill-downs are worklists: show all of them, not the first page.
-    limit: filters.hasDrillDown ? 1000 : null,
+    // Drill-downs and filtered views are worklists: show all of them, not the first page.
+    limit: filters.wantsAll ? 1000 : null,
+    classification: filters.classification,
+    documentTypeId: filters.documentTypeId,
+    retentionClassId: recycleBin ? null : filters.retentionClassId,
+    workflow: filters.workflow,
+    awaitingMe: filters.awaitingMe,
+    createdFrom: filters.createdFrom,
+    createdTo: filters.createdTo,
+    fileType: filters.fileType,
+    includeSubfolders: filters.includeSubfolders,
+    noClient: filters.noClient,
+    noDepartment: filters.noDepartment,
   );
 });
 

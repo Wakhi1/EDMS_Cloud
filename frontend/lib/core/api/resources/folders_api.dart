@@ -68,6 +68,12 @@ class FoldersApi {
     _client.unwrap(response, (_) => null);
   }
 
+  /// GET /api/folders/:id/properties — details, contents totals and access summary.
+  Future<Map<String, dynamic>> properties(int id) async {
+    final response = await _client.get('${Endpoints.folderById('$id')}/properties');
+    return _client.unwrap(response, (data) => data as Map<String, dynamic>);
+  }
+
   /// DELETE /api/folders/:id — refuses if the folder has documents or subfolders.
   Future<void> delete(int id) async {
     final response = await _client.delete(Endpoints.folderById('$id'));

@@ -20,24 +20,31 @@ const { pool } = require('../config/db');
 const { ok, fail } = require('../utils/apiResponse');
 const asyncHandler = require('../utils/asyncHandler');
 const { authenticate } = require('../middleware/auth.middleware');
-const { requireModuleAccess } = require('../middleware/rbac.middleware');
+const { requireModuleAccess, requireUploadAccess } = require('../middleware/rbac.middleware');
 const upload = require('../middleware/upload.middleware');
 const { logAudit } = require('../services/audit.service');
 const aclService = require('../services/acl.service');
 const access = require('../services/access.service');
 const { invalidate } = require('../services/cache.service');
-const { envelopeDecryptFile, sha256 } = require('../services/crypto.service');
+const { sha256 } = require('../services/crypto.service');
 const storageService = require('../services/storage/storage.service');
 const ocrService = require('../services/ocr.service');
-const { registerDocument, DuplicateRecordNoError, DuplicateContentError, findDuplicateByContentHash, relocateDocumentStorage } = require('../services/document.service');
+const {
+  registerDocument, DuplicateRecordNoError, DuplicateContentError, findDuplicateByContentHash, relocateDocumentStorage, IntegrityError,
+} = require('../services/document.service');
 const { claimSpecificIndex, releaseIndex, linkIndexToDocument, IndexUnavailableError } = require('../services/recordIndex.service');
 const { suggestMemberNumber, suggestDocumentType } = require('../services/classification.service');
 const { getSettingBool } = require('../services/settings.service');
-const { watermarkPdf } = require('../services/watermark.service');
 const { redactBankNumbers } = require('../services/redaction.service');
 const { autoTriggerWorkflow } = require('../services/workflow.service');
 const logger = require('../config/logger');
 const { firstForeignReference, unknownReferenceMessage } = require('../utils/companyScope');
+const { contentDisposition } = require('../utils/contentDisposition');
+const staging = require('../services/uploadStaging.service');
+const previewCache = require('../services/previewCache.service');
+
+/** Pages of a text-less scan the OCR preview reads (the rest is OCR'd in the background). */
+const PREVIEW_OCR_PAGES = 2;
 
 const router = express.Router();
 router.use(authenticate);
@@ -51,6 +58,46 @@ router.use(authenticate);
  * with no retention class (the dashboard's "needs a class" drill-down).
  * Restricted to the caller's data scope (own / department / company).
  */
+/*
+ * Extra filters (all optional, all inside the caller's data scope + ACL):
+ *   classification=public|internal|restricted|confidential
+ *   retentionClassId=  · clientId=none · departmentId=none (unlinked records)
+ *   workflow=in_progress|approved|rejected|cancelled|none|any · workflowId=
+ *   awaitingMe=1 (a workflow step is waiting on the caller)
+ *   createdFrom=YYYY-MM-DD · createdTo=YYYY-MM-DD
+ *   fileType=pdf|image|word|excel|other
+ *   includeSubfolders=1 (with folderId)
+ */
+const CLASSIFICATIONS = ['public', 'internal', 'restricted', 'confidential'];
+const WORKFLOW_STATES = ['in_progress', 'approved', 'rejected', 'cancelled'];
+const FILE_TYPES = {
+  pdf: "v.mime_type = 'application/pdf'",
+  image: "v.mime_type LIKE 'image/%'",
+  word: "(v.mime_type LIKE 'application/msword%' OR v.mime_type LIKE 'application/vnd.openxmlformats-officedocument.wordprocessingml%' OR v.mime_type = 'application/rtf')",
+  excel: "(v.mime_type LIKE 'application/vnd.ms-excel%' OR v.mime_type LIKE 'application/vnd.openxmlformats-officedocument.spreadsheetml%' OR v.mime_type = 'text/csv')",
+};
+FILE_TYPES.other = `NOT (${Object.values(FILE_TYPES).join(' OR ')})`;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Latest top-level workflow run of a record (sub-workflows roll up into it). */
+const LATEST_WORKFLOW_JOIN = `
+     LEFT JOIN document_workflow_instances wi ON wi.id = (
+       SELECT MAX(i.id) FROM document_workflow_instances i WHERE i.document_id = d.id AND i.parent_instance_id IS NULL)
+     LEFT JOIN workflows wf ON wf.id = wi.workflow_id
+     LEFT JOIN workflow_steps ws ON ws.id = wi.current_step_id`;
+
+/** Who a running workflow is waiting on (pending approvals on its run or a sub-workflow run). */
+const WORKFLOW_COLUMNS = `
+            wi.id AS workflow_instance_id, wi.status AS workflow_status, wf.name AS workflow_name,
+            ws.step_name AS workflow_step_name, ws.step_order AS workflow_step_order,
+            (SELECT COUNT(*) FROM workflow_steps s2 WHERE s2.workflow_id = wi.workflow_id) AS workflow_step_count,
+            wi.started_at AS workflow_started_at, wi.completed_at AS workflow_completed_at,
+            (SELECT GROUP_CONCAT(DISTINCT au.full_name ORDER BY au.full_name SEPARATOR ', ')
+               FROM workflow_approvals wa
+               JOIN document_workflow_instances ai ON ai.id = wa.instance_id
+               JOIN users au ON au.id = wa.approver_id
+              WHERE ai.document_id = d.id AND ai.status = 'in_progress' AND wa.decision = 'pending') AS workflow_waiting_on`;
+
 router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res) => {
   const { q, folderId, departmentId, clientId, ownerId, retention, status, documentTypeId, captureBatchId } = req.query;
   const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 200, 1), 1000);
@@ -58,7 +105,23 @@ router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res)
   const params = [req.user.companyId];
   const scope = await access.documentScopeClause(req.user);
   if (scope) { clauses.push(scope.sql); params.push(...scope.params); }
-  if (clientId) { clauses.push('d.client_id = ?'); params.push(clientId); }
+  if (clientId === 'none') clauses.push('d.client_id IS NULL');
+  else if (clientId) { clauses.push('d.client_id = ?'); params.push(clientId); }
+  const { classification, retentionClassId, workflow, workflowId, awaitingMe, createdFrom, createdTo, fileType } = req.query;
+  if (CLASSIFICATIONS.includes(classification)) { clauses.push('d.classification = ?'); params.push(classification); }
+  if (retentionClassId) { clauses.push('d.retention_class_id = ?'); params.push(retentionClassId); }
+  if (WORKFLOW_STATES.includes(workflow)) { clauses.push('wi.status = ?'); params.push(workflow); }
+  if (workflow === 'none') clauses.push('wi.id IS NULL');
+  if (workflow === 'any') clauses.push('wi.id IS NOT NULL');
+  if (workflowId) { clauses.push('wi.workflow_id = ?'); params.push(workflowId); }
+  if (awaitingMe === '1' || awaitingMe === 'true') {
+    clauses.push(`EXISTS (SELECT 1 FROM workflow_approvals wa2 JOIN document_workflow_instances i2 ON i2.id = wa2.instance_id
+                  WHERE i2.document_id = d.id AND i2.status = 'in_progress' AND wa2.decision = 'pending' AND wa2.approver_id = ?)`);
+    params.push(req.user.id);
+  }
+  if (ISO_DATE.test(String(createdFrom || ''))) { clauses.push('d.created_at >= ?'); params.push(`${createdFrom} 00:00:00`); }
+  if (ISO_DATE.test(String(createdTo || ''))) { clauses.push('d.created_at <= ?'); params.push(`${createdTo} 23:59:59`); }
+  if (FILE_TYPES[fileType]) clauses.push(`(${FILE_TYPES[fileType]})`);
   if (ownerId) { clauses.push('(d.owner_id = ? OR d.created_by = ?)'); params.push(ownerId, ownerId); }
   if (retention === 'none') clauses.push('d.retention_class_id IS NULL');
   if (retention === 'any') clauses.push('d.retention_class_id IS NOT NULL');
@@ -72,8 +135,13 @@ router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res)
     );
     params.push(q, `%${q}%`, `%${q}%`, q, `%${q}%`, q);
   }
-  if (folderId) { clauses.push('d.folder_id = ?'); params.push(folderId); }
-  if (departmentId) { clauses.push('d.department_id = ?'); params.push(departmentId); }
+  if (folderId && (req.query.includeSubfolders === '1' || req.query.includeSubfolders === 'true')) {
+    clauses.push(`d.folder_id IN (SELECT sf.id FROM folders sf JOIN folders pf ON pf.id = ?
+                  WHERE sf.company_id = pf.company_id AND (sf.id = pf.id OR sf.path LIKE CONCAT(pf.path, ' / %')))`);
+    params.push(folderId);
+  } else if (folderId) { clauses.push('d.folder_id = ?'); params.push(folderId); }
+  if (departmentId === 'none') clauses.push('d.department_id IS NULL');
+  else if (departmentId) { clauses.push('d.department_id = ?'); params.push(departmentId); }
   // Archived (soft-deleted) records are Repository's recycle bin — hidden
   // from every default/search listing unless a caller explicitly asks for
   // status='archived' (the recycle bin view itself).
@@ -97,7 +165,8 @@ router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res)
             v.version_no AS current_version_no, u.full_name AS owner_name,
             v.mime_type, v.file_name, v.size_bytes, v.page_count, v.page_count_estimated, dso.provider AS storage_provider,
             d.retention_class_id, rc.name AS retention_class_name, d.retention_due_at,
-            d.department_id, d.owner_id, d.client_id, cl.name AS client_name
+            d.department_id, d.owner_id, d.client_id, cl.name AS client_name, d.document_type_id, d.folder_id,
+            ${WORKFLOW_COLUMNS}
      FROM documents d
      JOIN document_types dt ON dt.id = d.document_type_id
      LEFT JOIN departments dep ON dep.id = d.department_id
@@ -107,6 +176,7 @@ router.get('/', requireModuleAccess('repository'), asyncHandler(async (req, res)
      LEFT JOIN document_versions v ON v.id = d.current_version_id
      LEFT JOIN document_storage_objects dso ON dso.id = v.storage_object_id
      JOIN users u ON u.id = d.owner_id
+     ${LATEST_WORKFLOW_JOIN}
      ${where}
      ORDER BY d.created_at DESC
      LIMIT ${limit}`,
@@ -121,7 +191,8 @@ router.get('/:id', requireModuleAccess('viewer'), asyncHandler(async (req, res) 
   const [rows] = await pool.query(
     `SELECT d.*, dt.name AS document_type, f.path AS folder_path, u.full_name AS owner_name, dep.name AS department,
             v.page_count, v.page_count_estimated, v.file_name, v.mime_type, v.size_bytes, v.version_no AS current_version_no,
-            rc.name AS retention_class_name, dso.provider AS storage_provider, cl.name AS client_name
+            rc.name AS retention_class_name, dso.provider AS storage_provider, cl.name AS client_name,
+            ${WORKFLOW_COLUMNS}
      FROM documents d
      JOIN document_types dt ON dt.id = d.document_type_id
      JOIN folders f ON f.id = d.folder_id
@@ -131,6 +202,7 @@ router.get('/:id', requireModuleAccess('viewer'), asyncHandler(async (req, res) 
      LEFT JOIN document_versions v ON v.id = d.current_version_id
      LEFT JOIN document_storage_objects dso ON dso.id = v.storage_object_id
      LEFT JOIN crm_clients cl ON cl.id = d.client_id
+     ${LATEST_WORKFLOW_JOIN}
      WHERE d.id = ?`,
     [req.params.id]
   );
@@ -141,6 +213,9 @@ router.get('/:id', requireModuleAccess('viewer'), asyncHandler(async (req, res) 
   }
 
   await logAudit({ userId: req.user.id, action: 'View', recordType: 'document', recordId: req.params.id, ip: req.ip });
+  if (capabilities.includes('preview') && rows[0].current_version_id && rows[0].classification !== 'confidential') {
+    previewCache.warm({ version_id: rows[0].current_version_id, mime_type: rows[0].mime_type, watermark_mode: rows[0].watermark_mode });
+  }
   return ok(res, { ...rows[0], capabilities });
 }));
 
@@ -164,7 +239,7 @@ router.get('/:id', requireModuleAccess('viewer'), asyncHandler(async (req, res) 
  */
 router.post(
   '/',
-  requireModuleAccess('capture', 'create'),
+  requireUploadAccess(),
   upload.single('file'),
   [
     body('recordIndexId').isInt(),
@@ -175,7 +250,14 @@ router.post(
   asyncHandler(async (req, res) => {
     const errors = validationResult(req);
     if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
-    if (!req.file) return fail(res, 'A file is required', 400);
+    let file;
+    try {
+      file = await staging.fileFromRequest(req);
+    } catch (err) {
+      if (err instanceof staging.UploadError) return fail(res, err.message, err.status);
+      throw err;
+    }
+    if (!file) return fail(res, 'A file (or a completed uploadId) is required', 400);
 
     const {
       recordIndexId, title, documentTypeId, folderId, departmentId,
@@ -211,14 +293,16 @@ router.post(
 
     try {
       const result = await registerDocument({
-        buffer: req.file.buffer, originalName: req.file.originalname, mimeType: req.file.mimetype,
+        buffer: file.buffer, originalName: file.originalname, mimeType: file.mimetype,
         recordNo: claimedIndex.indexValue, title, documentTypeId, folderId, departmentId,
         memberNumber, memberName, classification, retentionClassId,
         storageProviderId, storagePrefix, customFields,
         userId: req.user.id, ip: req.ip,
         allowDuplicate: allowDuplicate === true || allowDuplicate === 'true',
+        ocrMode: 'defer',
       });
       await linkIndexToDocument(claimedIndex.id, result.id);
+      if (file.uploadId) await staging.consume(file.uploadId, result.id);
       if (clientId) await pool.query('UPDATE documents SET client_id = ? WHERE id = ?', [Number(clientId), result.id]);
       invalidate(`dash:${req.user.companyId}`);
 
@@ -247,23 +331,43 @@ router.post(
  * with suggested fields before the user commits (and calls POST / per
  * file, separately, with the fields they've reviewed/edited).
  */
-router.post('/ocr-preview', requireModuleAccess('capture', true), upload.single('file'), asyncHandler(async (req, res) => {
-  if (!req.file) return fail(res, 'A file is required', 400);
+router.post('/ocr-preview', requireUploadAccess('edit'), upload.single('file'), asyncHandler(async (req, res) => {
+  let file;
+  try {
+    file = await staging.fileFromRequest(req);
+  } catch (err) {
+    if (err instanceof staging.UploadError) return fail(res, err.message, err.status);
+    throw err;
+  }
+  if (!file) return fail(res, 'A file (or a completed uploadId) is required', 400);
 
-  const ocrResult = await ocrService.extractText(req.file.buffer, req.file.mimetype, req.file.originalname);
+  // Quick on purpose: the text already in the file; for a scan without one,
+  // OCR of its first pages only — enough to suggest a type and member
+  // number. The whole document is OCR'd in the background once registered.
+  let ocrResult = await ocrService.extractText(file.buffer, file.mimetype, file.originalname, { ocr: false });
+  let textSource = ocrResult.text ? 'text' : 'none';
+  if (!ocrResult.text && ocrService.isOcrable(file.mimetype) && await getSettingBool('ocr_on_upload', true)) {
+    try {
+      ocrResult = await ocrService.ocrForJob(file.buffer, file.mimetype, file.originalname, { force: true, maxPages: PREVIEW_OCR_PAGES });
+      if (ocrResult.text) textSource = 'ocr_sample';
+    } catch (err) {
+      logger.warn('Preview OCR failed', { error: err.message });
+    }
+  }
   const suggestedType = await suggestDocumentType({
-    text: ocrResult.text, fileName: req.file.originalname, companyId: req.user.companyId,
+    text: ocrResult.text, fileName: file.originalname, companyId: req.user.companyId,
   });
   const suggestedDocumentTypeId = suggestedType ? suggestedType.id : null;
-  const duplicateOf = await findDuplicateByContentHash(sha256(req.file.buffer), req.user.companyId);
+  const duplicateOf = await findDuplicateByContentHash(sha256(file.buffer), req.user.companyId);
 
   return ok(res, {
     text: ocrResult.text,
+    textSource,
     confidence: ocrResult.confidence,
     duplicateOf,
     suggestedDocumentTypeId,
     suggestedTypeMatched: suggestedType ? suggestedType.matched : false,
-    suggestedMemberNumber: suggestMemberNumber(ocrResult.text) || suggestMemberNumber(req.file.originalname),
+    suggestedMemberNumber: suggestMemberNumber(ocrResult.text) || suggestMemberNumber(file.originalname),
   });
 }));
 
@@ -305,28 +409,14 @@ router.get('/:id/content', requireModuleAccess('viewer'), asyncHandler(async (re
     return fail(res, 'Confidential records require a stated reason to open (pass ?reason=...)', 400);
   }
 
-  const fetchedFile = await storageService.downloadEncrypted(row);
-  let plaintext = row.is_encrypted
-    ? envelopeDecryptFile({
-        encryptedFile: fetchedFile,
-        fileIv: row.file_iv,
-        fileAuthTag: row.file_auth_tag,
-        wrappedDek: row.wrapped_dek,
-        dekIv: row.dek_iv,
-        dekAuthTag: row.dek_auth_tag,
-      })
-    : fetchedFile;
-
-  const crypto = require('crypto');
-  const actualChecksum = crypto.createHash('sha256').update(plaintext).digest('hex');
-  if (actualChecksum !== row.checksum_sha256) {
-    return fail(res, 'Integrity check failed — content does not match the stored checksum', 500);
-  }
-
-  const shouldWatermark = row.watermark_mode === 'on'
-    || (row.watermark_mode === 'inherit' && await getSettingBool('watermark_downloads', true));
-  if (row.mime_type === 'application/pdf' && shouldWatermark) {
-    plaintext = await watermarkPdf(plaintext);
+  // Fetch + decrypt + verify + watermark, shared with (and often already
+  // done by) the warm-up the metadata request started — see previewCache.
+  let plaintext;
+  try {
+    plaintext = await previewCache.prepare(row);
+  } catch (err) {
+    if (err instanceof IntegrityError) return fail(res, err.message, 500);
+    throw err;
   }
 
   await logAudit({
@@ -335,9 +425,11 @@ router.get('/:id/content', requireModuleAccess('viewer'), asyncHandler(async (re
   });
 
   res.setHeader('Content-Type', row.mime_type);
-  res.setHeader('Content-Disposition', `${wantsDownload ? 'attachment' : 'inline'}; filename="${row.file_name}"`);
+  res.setHeader('Content-Disposition', contentDisposition(wantsDownload ? 'attachment' : 'inline', row.file_name));
   res.setHeader('Cache-Control', 'private, no-store');
-  return res.send(plaintext);
+  res.setHeader('Content-Length', plaintext.length);
+  res.setHeader('X-Version-Id', String(row.version_id));
+  return res.end(plaintext);
 }));
 
 /**
@@ -545,6 +637,45 @@ router.post(
       await pool.query(`UPDATE documents SET ${sets.join(', ')} WHERE id = ?`, [...vals, doc.id]);
       // eslint-disable-next-line no-await-in-loop
       await logAudit({ userId: req.user.id, action: 'Edit', recordType: 'document', recordId: doc.id, detail: `${doc.record_no} links updated`, ip: req.ip });
+      updated += 1;
+    }
+    invalidate(`dash:${req.user.companyId}`);
+    return ok(res, { updated, skipped, missing: ids.length - docs.length }, `${updated} record(s) updated`);
+  })
+);
+
+/**
+ * POST /api/documents/bulk/classification — { documentIds: [..], classification }
+ * Sets the access classification on many records; records the caller
+ * can't edit (or that are disposed) are skipped and reported back.
+ */
+router.post(
+  '/bulk/classification',
+  requireModuleAccess('repository', 'edit'),
+  [
+    body('documentIds').isArray({ min: 1, max: 1000 }),
+    body('documentIds.*').isInt({ min: 1 }),
+    body('classification').isIn(CLASSIFICATIONS),
+  ],
+  asyncHandler(async (req, res) => {
+    const errors = validationResult(req);
+    if (!errors.isEmpty()) return fail(res, 'Validation failed', 422, errors.array());
+    const { classification } = req.body;
+    const ids = [...new Set(req.body.documentIds.map(Number))];
+    const [docs] = await pool.query('SELECT id, record_no, status, classification FROM documents WHERE company_id = ? AND id IN (?)', [req.user.companyId, ids]);
+    let updated = 0;
+    const skipped = [];
+    for (const doc of docs) {
+      // eslint-disable-next-line no-await-in-loop
+      if (doc.status === 'disposed' || !(await aclService.effectiveCapabilities(req.user, doc.id)).includes('edit')) { skipped.push(doc.record_no); continue; }
+      if (doc.classification === classification) { updated += 1; continue; }
+      // eslint-disable-next-line no-await-in-loop
+      await pool.query('UPDATE documents SET classification = ? WHERE id = ?', [classification, doc.id]);
+      // eslint-disable-next-line no-await-in-loop
+      await logAudit({
+        userId: req.user.id, action: 'Edit', recordType: 'document', recordId: doc.id,
+        detail: `${doc.record_no} classification ${doc.classification} → ${classification}`, ip: req.ip,
+      });
       updated += 1;
     }
     invalidate(`dash:${req.user.companyId}`);
